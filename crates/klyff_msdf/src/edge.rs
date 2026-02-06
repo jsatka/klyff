@@ -1,16 +1,18 @@
-//! Process incoming outline segments into edges
-//! Also colors the edges and assign winding num
+//! Process incoming outline segments.
 
+use super::math::Segment;
 use glam::{Vec2, vec2};
 
-pub struct Edge {
-    from: Vec2,
-    to: Vec2,
-    color: [bool; 3],
-}
-
-pub struct EdgeCollect<'a> {
-    edges: &'a mut Vec<Edge>,
+/// State for processing glyph's outline segment.
+///
+/// This can process incoming glyph segment by splitting quadratic and cubic bezier into flat lines,
+/// and also tag each segment with at least two R, G or B color (according to Chlumsky's algorithm).
+///
+/// It is necessary to store collected segments in a Vec. This type does not allocate the vec
+/// directly, but instead accepts an exclusive reference to the Vec, so the vec can be reused between
+/// different glyphs.
+pub struct SegmentCollector<'a> {
+    pub segs: &'a mut Vec<Segment>,
     current_subpath_start: Vec2,
     current_pos: Vec2,
     last_vector_end: Vec2,
@@ -22,13 +24,30 @@ pub struct EdgeCollect<'a> {
 enum CheckTeardropState {
     MightTeardrop {
         start_vector: Vec2,
-        start_edge_at_index: usize,
+        start_seg_at_index: usize,
     },
     NotTeardrop,
     NotStarted,
 }
 
-impl EdgeCollect<'_> {
+impl<'a> SegmentCollector<'a> {
+    /// Construct a new segment collector.
+    ///
+    /// # Parameters
+    /// - `store_segment_to`: the Vec to store the segments into. User of the API is responsible
+    ///   for allocating the Vec as needed. This vec will be immediately cleared in this method.
+    pub fn new(store_segment_to: &'a mut Vec<Segment>) -> Self {
+        store_segment_to.clear();
+        Self {
+            segs: store_segment_to,
+            current_subpath_start: Vec2::default(),
+            current_pos: Vec2::default(),
+            last_vector_end: Vec2::default(),
+            color: [true, true, true],
+            check_teardrop_state: CheckTeardropState::NotStarted,
+        }
+    }
+
     /// Emit a command to begin a new subpath at (x, y).
     pub fn move_to(&mut self, x: f32, y: f32) {
         self.current_subpath_start = vec2(x, y);
@@ -42,14 +61,14 @@ impl EdgeCollect<'_> {
         if let CheckTeardropState::NotStarted = self.check_teardrop_state {
             self.check_teardrop_state = CheckTeardropState::MightTeardrop {
                 start_vector: vector,
-                start_edge_at_index: self.edges.len(),
+                start_seg_at_index: self.segs.len(),
             };
         }
         if super::math::is_corner(self.last_vector_end, vector) {
             super::math::cycle_color(&mut self.color);
             self.check_teardrop_state = CheckTeardropState::NotTeardrop;
         }
-        self.edges.push(Edge {
+        self.segs.push(Segment {
             from: self.current_pos,
             to: pos,
             color: self.color,
@@ -76,27 +95,27 @@ impl EdgeCollect<'_> {
         if let CheckTeardropState::NotStarted = self.check_teardrop_state {
             self.check_teardrop_state = CheckTeardropState::MightTeardrop {
                 start_vector: vector_at_start,
-                start_edge_at_index: self.edges.len(),
+                start_seg_at_index: self.segs.len(),
             };
         }
 
         if super::math::are_very_close_points(p0, p2) {
             let mid = p0.midpoint(p2);
 
-            self.edges.push(Edge {
+            self.segs.push(Segment {
                 from: p0,
                 to: mid,
                 color: self.color,
             });
             // This is definitely a corner
             super::math::cycle_color(&mut self.color);
-            self.edges.push(Edge {
+            self.segs.push(Segment {
                 from: mid,
                 to: p2,
                 color: self.color,
             });
         } else {
-            super::math::flatten_quad(p0, p1, p2, &mut self.edges, |from: Vec2, to: Vec2| Edge {
+            super::math::flatten_quad(p0, p1, p2, &mut self.segs, |from: Vec2, to: Vec2| Segment {
                 from,
                 to,
                 color: self.color,
@@ -125,14 +144,14 @@ impl EdgeCollect<'_> {
         if let CheckTeardropState::NotStarted = self.check_teardrop_state {
             self.check_teardrop_state = CheckTeardropState::MightTeardrop {
                 start_vector: vector_at_start,
-                start_edge_at_index: self.edges.len(),
+                start_seg_at_index: self.segs.len(),
             };
         }
 
         if super::math::are_very_close_points(p0, p3) {
             let (p11, p21, pm, p12, p22) = super::math::split_cube(p0, p1, p2, p3);
-            super::math::flatten_cube(p0, p11, p21, pm, &mut self.edges, |from: Vec2, to: Vec2| {
-                Edge {
+            super::math::flatten_cube(p0, p11, p21, pm, &mut self.segs, |from: Vec2, to: Vec2| {
+                Segment {
                     from,
                     to,
                     color: self.color,
@@ -142,16 +161,16 @@ impl EdgeCollect<'_> {
                 super::math::cycle_color(&mut self.color);
                 self.check_teardrop_state = CheckTeardropState::NotTeardrop;
             }
-            super::math::flatten_cube(pm, p12, p22, p3, &mut self.edges, |from: Vec2, to: Vec2| {
-                Edge {
+            super::math::flatten_cube(pm, p12, p22, p3, &mut self.segs, |from: Vec2, to: Vec2| {
+                Segment {
                     from,
                     to,
                     color: self.color,
                 }
             });
         } else {
-            super::math::flatten_cube(p0, p1, p2, p3, &mut self.edges, |from: Vec2, to: Vec2| {
-                Edge {
+            super::math::flatten_cube(p0, p1, p2, p3, &mut self.segs, |from: Vec2, to: Vec2| {
+                Segment {
                     from,
                     to,
                     color: self.color,
@@ -173,14 +192,14 @@ impl EdgeCollect<'_> {
 
         if let CheckTeardropState::MightTeardrop {
             start_vector,
-            start_edge_at_index,
+            start_seg_at_index,
         } = self.check_teardrop_state
         {
             if super::math::is_corner(self.last_vector_end, start_vector) {
                 super::math::cycle_color(&mut self.color);
-                let midindex = self.edges.len().saturating_sub(start_edge_at_index) / 2;
-                for i in midindex..self.edges.len() {
-                    self.edges[i].color = self.color;
+                let midindex = self.segs.len().saturating_sub(start_seg_at_index) / 2;
+                for i in midindex..self.segs.len() {
+                    self.segs[i].color = self.color;
                 }
             }
         }
@@ -188,7 +207,7 @@ impl EdgeCollect<'_> {
 }
 
 #[cfg(feature = "skrifa")]
-impl skrifa::outline::OutlinePen for EdgeCollect<'_> {
+impl skrifa::outline::OutlinePen for SegmentCollector<'_> {
     /// Emit a command to begin a new subpath at (x, y).
     fn move_to(&mut self, x: f32, y: f32) {
         self.move_to(x, y);
@@ -215,4 +234,9 @@ impl skrifa::outline::OutlinePen for EdgeCollect<'_> {
     fn close(&mut self) {
         self.close()
     }
+}
+
+#[cfg(test)]
+mod test {
+    // test that we're actually assigning the colors correctly
 }

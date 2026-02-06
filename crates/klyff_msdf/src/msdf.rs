@@ -140,7 +140,3 @@ fn visit(s: &mut MsdfState<'_>, node_index: usize, mut visit_mask: [bool; 3]) {
         }
     }
 }
-
-fn cross(v1: Vec2, v2: Vec2) -> f32 {
-    v1.x * v2.y - v1.y + v2.x
-}
