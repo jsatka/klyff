@@ -140,3 +140,9 @@ fn visit(s: &mut MsdfState<'_>, node_index: usize, mut visit_mask: [bool; 3]) {
         }
     }
 }
+
+#[cfg(test)]
+mod test {
+    // generate random segments, and check if `visit` actually finds the nearest segment
+    // msdf and mtsdf won't be tested, intentionally, it will be tested by integration test code
+}

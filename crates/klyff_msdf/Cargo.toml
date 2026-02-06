@@ -9,3 +9,7 @@ skrifa = ["dep:skrifa"]
 [dependencies]
 skrifa = { workspace = true, optional = true }
 glam.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+proptest-derive.workspace = true

@@ -149,3 +149,68 @@ fn calc_aabb(segs: &[Segment]) -> Aabb {
 
     aabb
 }
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::math::Segment;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn bvh_forms_hierarchy(segments in Segment::arbitrary_vec(1..512)) {
+            test_bvh_forms_hierarchy(segments)
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn bvh_single_element(segment in Segment::arbitrary()) {
+            test_bvh_forms_hierarchy(vec![segment])
+        }
+    }
+
+    #[test]
+    #[should_panic]
+    fn bvh_no_element_panics() {
+        test_bvh_forms_hierarchy(vec![])
+    }
+
+    fn test_bvh_forms_hierarchy(mut segments: Vec<Segment>) {
+        let mut nodes = Vec::with_capacity(segments.len() * 2);
+        build_bvh(&mut segments, &mut nodes);
+
+        for (i, node) in nodes.iter().enumerate() {
+            let aabb = node.aabb;
+            match &node.content {
+                BvhNodeContent::Child { right_index } => {
+                    let left_index = i + 1;
+                    let right_index = *right_index;
+                    let left_aabb = &nodes[left_index].aabb;
+                    let right_aabb = &nodes[right_index].aabb;
+
+                    assert!(
+                        aabb.contains(left_aabb),
+                        "Parent bound at index {i} doesn't contain left child ({left_index}) bound"
+                    );
+                    assert!(
+                        aabb.contains(right_aabb),
+                        "Parent bound at index {i} doesn't contain right child ({right_index}) bound"
+                    );
+                }
+                BvhNodeContent::Leaf {
+                    from_index,
+                    to_index,
+                } => {
+                    let segs = &segments[*from_index..*to_index];
+                    for (j, seg) in segs.iter().enumerate() {
+                        assert!(
+                            aabb.contains(&Aabb::from_segment(*seg)),
+                            "Bound at index {i} doesn't contain segment ({j})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
