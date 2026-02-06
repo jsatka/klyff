@@ -1,0 +1,18 @@
+[workspace]
+members = [
+    "crates/klyff",
+    "crates/klyff_msdf",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91.0"
+
+[workspace.dependencies]
+cosmic-text = { version = "0.17.1", default-features = false, features = ["std", "sys-locale"] }
+glam = "0.31.0"
+skrifa = { version = "0.40.0", default-features = false, features = ["std"] }
+swash = { version = "0.2.6" }
+wgpu = { version = "27.0.1", default-features = false, features = ["std", "wgsl"] }

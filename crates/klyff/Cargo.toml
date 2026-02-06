@@ -1,0 +1,15 @@
+[package]
+name = "klyff"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+skrifa = ["dep:skrifa"]
+swash = ["dep:swash"]
+
+[dependencies]
+cosmic-text.workspace = true
+glam.workspace = true
+wgpu.workspace = true
+skrifa = { workspace = true, optional = true }
+swash = { workspace = true, optional = true }
