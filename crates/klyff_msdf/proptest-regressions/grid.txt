@@ -1,0 +1,12 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d9875553e2066b284eedd1ae976ee4f6e41309fd552384553bd1b95e515d6e3b # shrinks to aabb = Aabb { min: Vec2(0.0, 0.0), max: Vec2(0.0, 0.0) }, seg = Segment { from: Vec2(0.0, 0.0), to: Vec2(0.0, 0.0), color: [true, true, true] }
+cc 5a5695ec718ced7326139316202724beff6877b4cf4669d0d50683faf23aef0d # shrinks to aabb = Aabb { min: Vec2(80.14642, -30.48988), max: Vec2(80.14642, -27.206396) }, seg = Segment { from: Vec2(65.93471, -31.321564), to: Vec2(63.37286, -39.253517), color: [true, true, true] }
+cc 22bc89fe112f0c8e5e39f56ef536fc0109774eee990e0a34e0537a711135134a # shrinks to aabb = Aabb { min: Vec2(52.093365, 51.302483), max: Vec2(52.093365, 57.386623) }, seg = Segment { from: Vec2(89.88249, 91.29275), to: Vec2(82.90152, 84.53755), color: [true, true, true] }
+cc 778f20353fcb77bc3e135afd7ac1c7be5fc1b6267376337b6f532617509d564d # shrinks to aabb = Aabb { min: Vec2(-93.88452, -99.682076), max: Vec2(-85.00562, -99.682076) }, seg = Segment { from: Vec2(-21.060814, 51.93385), to: Vec2(-25.85129, 42.006218), color: [true, true, true] }
+cc 29a1e81b33fb25a81494f7bc5881bc609da0d2bed0bddbec412be27a1b54b438 # shrinks to aabb = Aabb { min: Vec2(0.0, -3.8104558), max: Vec2(0.0, -0.935298) }, seg = Segment { from: Vec2(0.0, -30.648033), to: Vec2(0.0, -28.061914), color: [true, true, true] }
+cc 4afae085725406056be40290e2741bc10091c881e9af74558e97256ef69f8200 # shrinks to aabb = Aabb { min: Vec2(0.0, 77.477196), max: Vec2(0.0, 86.82148) }, seg = Segment { from: Vec2(20.579374, 85.09875), to: Vec2(21.43472, 88.518524), color: [true, true, true] }
