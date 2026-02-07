@@ -1,5 +1,6 @@
-use super::math::{Aabb, Segment};
-use crate::math::{orthogonality, unsigned_dist_point_to_segment_sqr};
+//! Grid partition method for retrieving closest segment.
+
+use super::math_segment::{Aabb, Segment, orthogonality, unsigned_dist_point_to_segment_sqr};
 use glam::{Vec2, vec2};
 
 const GRID_DIM: usize = 8;
@@ -264,7 +265,7 @@ pub(crate) fn grid_find_closest_seg(
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::math::{Segment, bound_of_segments};
+    use crate::math_segment::{Segment, bound_of_segments};
     use proptest::prelude::*;
 
     #[test]

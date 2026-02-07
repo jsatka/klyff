@@ -1,7 +1,8 @@
 mod bvh;
 mod edge;
 mod grid;
-mod math;
+mod math_curve;
+mod math_segment;
 mod msdf;
 
 // pub fn generate_msdf<'a>(glyph: skrifa::OutlineGlyph<'a>) {

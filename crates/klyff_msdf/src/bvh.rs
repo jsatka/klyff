@@ -1,9 +1,7 @@
 //! BVH method for retrieving closest segment.
 
-use crate::math::orthogonality;
-
-use super::math::{
-    Aabb, Axis, Segment, dist_point_to_aabb_sqr, unsigned_dist_point_to_segment_sqr,
+use super::math_segment::{
+    Aabb, Axis, Segment, dist_point_to_aabb_sqr, orthogonality, unsigned_dist_point_to_segment_sqr,
 };
 use glam::Vec2;
 
@@ -262,7 +260,7 @@ pub(crate) fn bvh_find_closest_seg(
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::math::Segment;
+    use crate::math_segment::Segment;
     use proptest::prelude::*;
 
     proptest! {

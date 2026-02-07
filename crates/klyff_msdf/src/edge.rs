@@ -1,6 +1,6 @@
 //! Process incoming outline segments.
 
-use super::math::Segment;
+use super::math_segment::Segment;
 use glam::{Vec2, vec2};
 
 /// State for processing glyph's outline segment.
@@ -64,8 +64,8 @@ impl<'a> SegmentCollector<'a> {
                 start_seg_at_index: self.segs.len(),
             };
         }
-        if super::math::is_corner(self.last_vector_end, vector) {
-            super::math::cycle_color(&mut self.color);
+        if super::math_curve::is_corner(self.last_vector_end, vector) {
+            super::math_curve::cycle_color(&mut self.color);
             self.check_teardrop_state = CheckTeardropState::NotTeardrop;
         }
         self.segs.push(Segment {
@@ -86,8 +86,8 @@ impl<'a> SegmentCollector<'a> {
 
         let vector_at_start = (p1 - p0).normalize();
         let vector_at_end = (p2 - p1).normalize();
-        if super::math::is_corner(self.last_vector_end, vector_at_start) {
-            super::math::cycle_color(&mut self.color);
+        if super::math_curve::is_corner(self.last_vector_end, vector_at_start) {
+            super::math_curve::cycle_color(&mut self.color);
             self.check_teardrop_state = CheckTeardropState::NotTeardrop;
         }
         self.last_vector_end = vector_at_end;
@@ -99,7 +99,7 @@ impl<'a> SegmentCollector<'a> {
             };
         }
 
-        if super::math::are_very_close_points(p0, p2) {
+        if super::math_curve::are_very_close_points(p0, p2) {
             let mid = p0.midpoint(p2);
 
             self.segs.push(Segment {
@@ -108,17 +108,19 @@ impl<'a> SegmentCollector<'a> {
                 color: self.color,
             });
             // This is definitely a corner
-            super::math::cycle_color(&mut self.color);
+            super::math_curve::cycle_color(&mut self.color);
             self.segs.push(Segment {
                 from: mid,
                 to: p2,
                 color: self.color,
             });
         } else {
-            super::math::flatten_quad(p0, p1, p2, &mut self.segs, |from: Vec2, to: Vec2| Segment {
-                from,
-                to,
-                color: self.color,
+            super::math_curve::flatten_quad(p0, p1, p2, &mut self.segs, |from: Vec2, to: Vec2| {
+                Segment {
+                    from,
+                    to,
+                    color: self.color,
+                }
             });
         }
 
@@ -135,8 +137,8 @@ impl<'a> SegmentCollector<'a> {
 
         let vector_at_start = (p1 - p0).normalize();
         let vector_at_end = (p3 - p2).normalize();
-        if super::math::is_corner(self.last_vector_end, vector_at_start) {
-            super::math::cycle_color(&mut self.color);
+        if super::math_curve::is_corner(self.last_vector_end, vector_at_start) {
+            super::math_curve::cycle_color(&mut self.color);
             self.check_teardrop_state = CheckTeardropState::NotTeardrop;
         }
         self.last_vector_end = vector_at_end;
@@ -148,34 +150,49 @@ impl<'a> SegmentCollector<'a> {
             };
         }
 
-        if super::math::are_very_close_points(p0, p3) {
-            let (p11, p21, pm, p12, p22) = super::math::split_cube(p0, p1, p2, p3);
-            super::math::flatten_cube(p0, p11, p21, pm, &mut self.segs, |from: Vec2, to: Vec2| {
-                Segment {
+        if super::math_curve::are_very_close_points(p0, p3) {
+            let (p11, p21, pm, p12, p22) = super::math_curve::split_cube(p0, p1, p2, p3);
+            super::math_curve::flatten_cube(
+                p0,
+                p11,
+                p21,
+                pm,
+                &mut self.segs,
+                |from: Vec2, to: Vec2| Segment {
                     from,
                     to,
                     color: self.color,
-                }
-            });
-            if super::math::is_corner(vector_at_end, vector_at_start) {
-                super::math::cycle_color(&mut self.color);
+                },
+            );
+            if super::math_curve::is_corner(vector_at_end, vector_at_start) {
+                super::math_curve::cycle_color(&mut self.color);
                 self.check_teardrop_state = CheckTeardropState::NotTeardrop;
             }
-            super::math::flatten_cube(pm, p12, p22, p3, &mut self.segs, |from: Vec2, to: Vec2| {
-                Segment {
+            super::math_curve::flatten_cube(
+                pm,
+                p12,
+                p22,
+                p3,
+                &mut self.segs,
+                |from: Vec2, to: Vec2| Segment {
                     from,
                     to,
                     color: self.color,
-                }
-            });
+                },
+            );
         } else {
-            super::math::flatten_cube(p0, p1, p2, p3, &mut self.segs, |from: Vec2, to: Vec2| {
-                Segment {
+            super::math_curve::flatten_cube(
+                p0,
+                p1,
+                p2,
+                p3,
+                &mut self.segs,
+                |from: Vec2, to: Vec2| Segment {
                     from,
                     to,
                     color: self.color,
-                }
-            });
+                },
+            );
         }
 
         self.current_pos = p3;
@@ -184,7 +201,7 @@ impl<'a> SegmentCollector<'a> {
     /// Emit a command to close the current subpath.
     pub fn close(&mut self) {
         let p = self.current_subpath_start;
-        if !super::math::are_very_close_points(self.current_pos, p) {
+        if !super::math_curve::are_very_close_points(self.current_pos, p) {
             self.line_to(p.x, p.y);
         }
         self.last_vector_end = p - self.current_pos;
@@ -195,8 +212,8 @@ impl<'a> SegmentCollector<'a> {
             start_seg_at_index,
         } = self.check_teardrop_state
         {
-            if super::math::is_corner(self.last_vector_end, start_vector) {
-                super::math::cycle_color(&mut self.color);
+            if super::math_curve::is_corner(self.last_vector_end, start_vector) {
+                super::math_curve::cycle_color(&mut self.color);
                 let midindex = self.segs.len().saturating_sub(start_seg_at_index) / 2;
                 for i in midindex..self.segs.len() {
                     self.segs[i].color = self.color;

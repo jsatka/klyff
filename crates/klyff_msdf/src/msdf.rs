@@ -3,7 +3,9 @@
 use super::{
     bvh::{BvhNode, bvh_find_closest_seg},
     grid::{Grid, grid_find_closest_seg},
-    math::{Aabb, Segment, pseudo_signed_dist_point_to_segment, signed_dist_point_to_segment},
+    math_segment::{
+        Aabb, Segment, pseudo_signed_dist_point_to_segment, signed_dist_point_to_segment,
+    },
 };
 
 use glam::Vec2;
