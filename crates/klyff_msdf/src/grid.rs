@@ -1,7 +1,5 @@
-#![expect(dead_code)]
-
 use super::math::{Aabb, Segment};
-use crate::math::unsigned_dist_point_to_segment_sqr;
+use crate::math::{orthogonality, unsigned_dist_point_to_segment_sqr};
 use glam::{Vec2, vec2};
 
 const GRID_DIM: usize = 8;
@@ -14,7 +12,11 @@ pub(crate) struct Grid {
 }
 
 impl Grid {
-    pub fn new() -> Self {
+    /// Creates a grid.
+    ///
+    /// Users are reuse the same instance of this type instead of creating a new instance every
+    /// time.
+    pub(crate) fn new() -> Self {
         Self {
             content: std::array::from_fn(|_| vec![]),
             cells: Box::new(std::array::from_fn(|_| [0; GRID_DIM * GRID_DIM])),
@@ -23,7 +25,12 @@ impl Grid {
         }
     }
 
-    pub fn rebuild_for_segments(&mut self, segs: &mut [Segment], bound: &Aabb) {
+    /// Populate the grids with candidates for each cell.
+    ///
+    /// # Parameters:
+    /// - `segs`: All line segments.
+    /// - `bound`: The region containing the segments.
+    pub(crate) fn rebuild_for_segments(&mut self, segs: &mut [Segment], bound: &Aabb) {
         self.content.iter_mut().for_each(|x| {
             x.clear();
             x.reserve(8 * GRID_DIM * GRID_DIM);
@@ -37,9 +44,6 @@ impl Grid {
         self.segments_min_dist.reserve_exact(segs.len());
         self.segments_max_dist.reserve_exact(segs.len());
 
-        let mut max_length = 0;
-        let mut sum_length = 0;
-        let mut count = 0;
         for i in 0..GRID_DIM * GRID_DIM {
             for col in 0..3 {
                 self.cells[col][i] = self.content[col].len();
@@ -57,7 +61,8 @@ impl Grid {
                     if !seg.color[col] {
                         continue;
                     }
-                    let (min_dist, max_dist) = signed_dist_bound_seg_aabb_sqr(seg, &grid_aabb);
+                    let (min_dist, max_dist) =
+                        signed_dist_bound_of_seg_to_aabb_sqr(seg, &grid_aabb);
                     self.segments_min_dist.push(min_dist);
                     self.segments_max_dist.push(max_dist);
                     bound_dist_lower[col] = bound_dist_lower[col].min(min_dist);
@@ -65,7 +70,6 @@ impl Grid {
                 }
             }
 
-            let mut length = [0; 3];
             for (seg_index, seg) in segs.iter().enumerate() {
                 for col in 0..3 {
                     if !seg.color[col] {
@@ -76,26 +80,14 @@ impl Grid {
                         bound_dist_lower[col]..=bound_dist_upper[col],
                     ) {
                         self.content[col].push(seg_index);
-                        length[col] += 1;
                     }
                 }
             }
-            for l in length {
-                max_length = max_length.max(l);
-                sum_length += l;
-                count += 1;
-            }
         }
-
-        panic!(
-            "{} max = {}, avg = {}",
-            segs.len(),
-            max_length,
-            sum_length as f32 / count as f32
-        );
     }
 
-    pub fn candidates_for_pos(&self, pos: Vec2, bound: &Aabb, color: usize) -> &[usize] {
+    /// Retrieve the candidates that's possibly closest to the point.
+    pub(crate) fn candidates_for_pos(&self, pos: Vec2, bound: &Aabb, color: usize) -> &[usize] {
         assert!(color < 3);
         let grid_index = grid_index(pos, bound);
         let index_from = self.cells[color][grid_index];
@@ -112,31 +104,28 @@ impl Grid {
     }
 }
 
-pub(crate) fn signed_dist_bound_seg_aabb_sqr(seg: &Segment, grid_aabb: &Aabb) -> (f32, f32) {
+/// The minimum and maximum distance between any point on the region to a line segment.
+pub(crate) fn signed_dist_bound_of_seg_to_aabb_sqr(seg: &Segment, aabb: &Aabb) -> (f32, f32) {
     let dists = [
-        unsigned_dist_point_to_segment_sqr(grid_aabb.min, seg.from, seg.to),
-        unsigned_dist_point_to_segment_sqr(grid_aabb.max, seg.from, seg.to),
-        unsigned_dist_point_to_segment_sqr(grid_aabb.minx_maxy(), seg.from, seg.to),
-        unsigned_dist_point_to_segment_sqr(grid_aabb.maxx_miny(), seg.from, seg.to),
-        signed_dist_point_to_aabb_with_dir_sqr(seg.from, grid_aabb, seg.from, seg.to),
-        signed_dist_point_to_aabb_with_dir_sqr(seg.to, grid_aabb, seg.from, seg.to),
+        unsigned_dist_point_to_segment_sqr(aabb.min, seg.from, seg.to),
+        unsigned_dist_point_to_segment_sqr(aabb.max, seg.from, seg.to),
+        unsigned_dist_point_to_segment_sqr(aabb.minx_maxy(), seg.from, seg.to),
+        unsigned_dist_point_to_segment_sqr(aabb.maxx_miny(), seg.from, seg.to),
+        signed_dist_point_to_aabb_with_dir_sqr(seg.from, aabb, seg.from, seg.to),
+        signed_dist_point_to_aabb_with_dir_sqr(seg.to, aabb, seg.from, seg.to),
     ];
-    let mut min_dist = *dists
+    let min_dist = *dists
         .iter()
         .min_by(|x, y| x.total_cmp(y))
         .expect("Not empty");
-    let mut max_dist = *dists
+    let max_dist = *dists
         .iter()
         .max_by(|x, y| x.total_cmp(y))
         .expect("Not empty");
-
-    if let Some(max_extend_dist) = dist_extend_segment_to_aabb_sqr(grid_aabb, seg.from, seg.to) {
-        min_dist = min_dist.min(-max_extend_dist);
-        max_dist = max_dist.max(max_extend_dist);
-    }
     (min_dist, max_dist)
 }
 
+/// Find closest point to an AABB circumfrence to the line segment, and get the distance to it.
 fn signed_dist_point_to_aabb_with_dir_sqr(pos: Vec2, aabb: &Aabb, from: Vec2, to: Vec2) -> f32 {
     let closest_pos = {
         let clampx = pos.x.clamp(aabb.min.x, aabb.max.x);
@@ -164,53 +153,11 @@ fn signed_dist_point_to_aabb_with_dir_sqr(pos: Vec2, aabb: &Aabb, from: Vec2, to
     unsigned_dist_point_to_segment_sqr(closest_pos, from, to)
 }
 
-fn dist_extend_segment_to_aabb_sqr(aabb: &Aabb, from: Vec2, to: Vec2) -> Option<f32> {
-    fn extend_to_x(from: Vec2, to: Vec2, x: f32, yfrom: f32, yto: f32) -> Option<f32> {
-        let v = to - from;
-        if v.x.abs() < 1e-6 {
-            return None;
-        }
-
-        let t = (x - from.x) / v.x;
-        let pos = from + v * t;
-        let res = if pos.y < yfrom - 1e-2 || pos.y > yto + 1e-2 {
-            None
-        } else if (0.0..=1.0).contains(&t) {
-            Some(0.0)
-        } else {
-            Some(pos.distance_squared(to).min(pos.distance_squared(from)))
-        };
-        res
-    }
-    fn extend_to_y(from: Vec2, to: Vec2, y: f32, xfrom: f32, xto: f32) -> Option<f32> {
-        let v = to - from;
-        if v.y.abs() < 1e-6 {
-            return None;
-        }
-
-        let t = (y - from.y) / v.y;
-        let pos = from + v * t;
-        let res = if pos.x < xfrom - 1e-2 || pos.x > xto + 1e-2 {
-            None
-        } else if (0.0..=1.0).contains(&t) {
-            Some(0.0)
-        } else {
-            Some(pos.distance_squared(to).min(pos.distance_squared(from)))
-        };
-        res
-    }
-
-    [
-        extend_to_x(from, to, aabb.min.x, aabb.min.y, aabb.max.y),
-        extend_to_x(from, to, aabb.max.x, aabb.min.y, aabb.max.y),
-        extend_to_y(from, to, aabb.min.y, aabb.min.x, aabb.max.x),
-        extend_to_y(from, to, aabb.max.y, aabb.min.x, aabb.max.x),
-    ]
-    .into_iter()
-    .flatten()
-    .max_by(|x, y| x.total_cmp(y))
-}
-
+/// Given a grid cell identified by x and y indices, and the overall bound, find the region
+/// belonging to the grid cell.
+///
+/// If the boundary has zero width and/or height, then the first column/row will consume the whole
+/// width/height and subsequent column/row will return [`None`]
 pub(crate) fn grid_aabb(gridx: usize, gridy: usize, bound: &Aabb) -> Option<Aabb> {
     let bound_size = bound.max - bound.min;
 
@@ -254,6 +201,7 @@ pub(crate) fn grid_aabb(gridx: usize, gridy: usize, bound: &Aabb) -> Option<Aabb
     }
 }
 
+/// Which index to the grid a position belongs to in the boundary.
 pub(crate) fn grid_index(pos: Vec2, bound: &Aabb) -> usize {
     let bound_size = bound.max - bound.min;
     let tx = if bound_size.x <= 1e-6 {
@@ -278,6 +226,14 @@ fn range_overlap(r1: std::ops::RangeInclusive<f32>, r2: std::ops::RangeInclusive
     r1.end() >= r2.start() && r1.start() <= r2.end()
 }
 
+/// Find the closest segment of each color channel with grid partition of a single channel.
+///
+/// When two segments have approximately equal distance to the point, the segment with higher [`orthogonality`]
+/// are priotized, according to 2.4 of Chlumsky's paper
+///
+/// # Returns
+/// - Tuple of smallest distance, and indices to the corresponding segment. If the channel has no segment, then
+/// the index is None and distance is [`f32::INFINITY`]
 pub(crate) fn grid_find_closest_seg(
     pos: Vec2,
     segs: &[Segment],
@@ -286,14 +242,19 @@ pub(crate) fn grid_find_closest_seg(
     col: usize,
 ) -> (f32, Option<usize>) {
     let mut best_dist = f32::INFINITY;
+    let mut best_ortho = f32::MIN;
     let mut best_seg = None;
 
     let candidates = grid.candidates_for_pos(pos, &bound, col);
     for candidate in candidates {
         let seg = &segs[*candidate];
         let dist = unsigned_dist_point_to_segment_sqr(pos, seg.from, seg.to);
-        if dist < best_dist {
+        let ortho = orthogonality(pos, seg.from, seg.to);
+        let less = dist <= best_dist - 1e-6;
+        let equal = (dist - best_dist).abs() < 1e-6;
+        if less || (equal && ortho > best_ortho) {
             best_dist = dist;
+            best_ortho = ortho;
             best_seg = Some(*candidate);
         }
     }
@@ -303,7 +264,7 @@ pub(crate) fn grid_find_closest_seg(
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::math::Segment;
+    use crate::math::{Segment, bound_of_segments};
     use proptest::prelude::*;
 
     #[test]
@@ -408,7 +369,7 @@ mod test {
         }
     }
     fn test_all_pos_in_aabb_within_calculated_dist_bound(aabb: Aabb, seg: Segment) {
-        let (min_dist, max_dist) = signed_dist_bound_seg_aabb_sqr(&seg, &aabb);
+        let (min_dist, max_dist) = signed_dist_bound_of_seg_to_aabb_sqr(&seg, &aabb);
         let aabb_size = aabb.max - aabb.min;
         let mut dists = [[0.; 11]; 11];
 
@@ -419,7 +380,7 @@ mod test {
                     aabb.min.x + aabb_size.x * x as f32 / 10.,
                     aabb.min.y + aabb_size.y * y as f32 / 10.,
                 );
-                let dist = signed_dist_point_to_segment_sqr(p, seg.from, seg.to);
+                let dist = unsigned_dist_point_to_segment_sqr(p, seg.from, seg.to);
                 dists[x][y] = dist;
                 if dist < min_dist - 1e-2 || dist > max_dist + 1e-2 {
                     err = true;
@@ -444,6 +405,58 @@ mod test {
 
 Failure at: 
 {s}"
+            );
+        }
+    }
+
+    fn arb_positions() -> impl Strategy<Value = glam::Vec2> {
+        let pos_range = -100.0..=100.0f32;
+        (pos_range.clone(), pos_range).prop_map(|(x, y)| glam::vec2(x, y))
+    }
+
+    proptest! {
+        #[test]
+        fn find_nearest_segment(segments in Segment::arbitrary_vec(64..256), pos in arb_positions()) {
+            test_find_nearest_segment(segments, pos)
+        }
+    }
+
+    fn test_find_nearest_segment(mut segments: Vec<Segment>, pos: glam::Vec2) {
+        let aabb = bound_of_segments(&segments);
+        let mut grid = Grid::new();
+        grid.rebuild_for_segments(&mut segments, &aabb);
+
+        for col in 0..3 {
+            let closest_seg = {
+                let (best_dist, best_seg) =
+                    grid_find_closest_seg(pos, &segments, &grid, &aabb, col);
+                best_seg.map(|seg| (seg, best_dist))
+            };
+
+            let actual_closest_seg = {
+                let mut min_seg = None;
+                let mut min_dist = f32::INFINITY;
+                for (i, seg) in segments.iter().enumerate() {
+                    if !seg.color[col] {
+                        continue;
+                    }
+                    let d = unsigned_dist_point_to_segment_sqr(pos, seg.from, seg.to);
+                    if d < min_dist {
+                        min_dist = d;
+                        min_seg = Some((i, d));
+                    }
+                }
+                min_seg
+            };
+
+            let closest_seg_index = closest_seg.map(|x| x.0);
+            let actual_closest_seg_index = actual_closest_seg.map(|x| x.0);
+            let closest_seg_dist = closest_seg.map(|x| x.1);
+            let actual_closest_seg_dist = actual_closest_seg.map(|x| x.1);
+            assert_eq!(
+                closest_seg_dist, actual_closest_seg_dist,
+                "Actual closest edge is at {actual_closest_seg_index:?} (d = {actual_closest_seg_dist:?}), \
+while calculation yield {closest_seg_index:?} (d = {closest_seg_dist:?})"
             );
         }
     }

@@ -1,4 +1,6 @@
-#![expect(dead_code)]
+//! BVH method for retrieving closest segment.
+
+use crate::math::orthogonality;
 
 use super::math::{
     Aabb, Axis, Segment, dist_point_to_aabb_sqr, unsigned_dist_point_to_segment_sqr,
@@ -153,6 +155,7 @@ fn calc_aabb(segs: &[Segment]) -> Aabb {
 
 struct MsdfState<'a> {
     best_dist: [f32; 3],
+    best_orthogonality: [f32; 3],
     best_seg: [usize; 3],
     segs: &'a [Segment],
     nodes: &'a [BvhNode],
@@ -160,9 +163,13 @@ struct MsdfState<'a> {
     short_circuited: [bool; 3],
 }
 
-fn visit(s: &mut MsdfState<'_>, node_index: usize, mut visit_mask: [bool; 3]) {
+fn visit(
+    s: &mut MsdfState<'_>,
+    node_index: usize,
+    mut visit_mask: [bool; 3],
+    dist_to_node_aabb: f32,
+) {
     let node = &s.nodes[node_index];
-    let dist_to_node_aabb = dist_point_to_aabb_sqr(s.pos, node.aabb);
     for col in 0..3 {
         if s.short_circuited[col] || dist_to_node_aabb > s.best_dist[col] {
             visit_mask[col] = false;
@@ -184,11 +191,11 @@ fn visit(s: &mut MsdfState<'_>, node_index: usize, mut visit_mask: [bool; 3]) {
             let dist_to_right = dist_point_to_aabb_sqr(s.pos, right_node.aabb);
 
             if dist_to_left < dist_to_right {
-                visit(s, left_index, visit_mask);
-                visit(s, right_index, visit_mask);
+                visit(s, left_index, visit_mask, dist_to_left);
+                visit(s, right_index, visit_mask, dist_to_right);
             } else {
-                visit(s, right_index, visit_mask);
-                visit(s, left_index, visit_mask);
+                visit(s, right_index, visit_mask, dist_to_right);
+                visit(s, left_index, visit_mask, dist_to_left);
             }
         }
         BvhNodeContent::Leaf {
@@ -198,15 +205,23 @@ fn visit(s: &mut MsdfState<'_>, node_index: usize, mut visit_mask: [bool; 3]) {
             let segs = &s.segs[*from_index..*to_index];
             for (offset, seg) in segs.iter().enumerate() {
                 let dist = unsigned_dist_point_to_segment_sqr(s.pos, seg.from, seg.to);
+                let ortho = orthogonality(s.pos, seg.from, seg.to);
                 for col in 0..3 {
                     if seg.color[col] {
                         if dist == 0. {
                             s.best_dist[col] = dist;
                             s.best_seg[col] = *from_index + offset;
+                            s.best_orthogonality[col] = ortho;
                             s.short_circuited[col] = true;
-                        } else if dist < s.best_dist[col] {
-                            s.best_dist[col] = dist;
-                            s.best_seg[col] = *from_index + offset;
+                        } else {
+                            let diff = dist - s.best_dist[col];
+                            let smaller = diff <= -1e-6;
+                            let equal = diff.abs() < 1e-6;
+                            if smaller || (equal && ortho > s.best_orthogonality[col]) {
+                                s.best_dist[col] = dist;
+                                s.best_seg[col] = *from_index + offset;
+                                s.best_orthogonality[col] = ortho;
+                            }
                         }
                     }
                 }
@@ -215,6 +230,14 @@ fn visit(s: &mut MsdfState<'_>, node_index: usize, mut visit_mask: [bool; 3]) {
     }
 }
 
+/// Find the closest segment of each color channel with BVH.
+///
+/// When two segments have approximately equal distance to the point, the segment with higher [`orthogonality`]
+/// are priotized, according to 2.4 of Chlumsky's paper
+///
+/// # Returns
+/// - Tuple of smallest distance of each channels, and indices to the corresponding segments. If
+/// the channel has no segment, then the index is None and distance is [`f32::INFINITY`]
 pub(crate) fn bvh_find_closest_seg(
     pos: Vec2,
     segs: &[Segment],
@@ -222,13 +245,15 @@ pub(crate) fn bvh_find_closest_seg(
 ) -> ([f32; 3], [Option<usize>; 3]) {
     let mut state = MsdfState {
         best_dist: [f32::INFINITY; 3],
+        best_orthogonality: [f32::MIN; 3],
         best_seg: [0; 3],
         segs,
         nodes,
         pos,
         short_circuited: [false; 3],
     };
-    visit(&mut state, 0, [true; 3]);
+    let dist_to_root_aabb = dist_point_to_aabb_sqr(state.pos, state.nodes[0].aabb);
+    visit(&mut state, 0, [true; 3], dist_to_root_aabb);
     let best_seg =
         std::array::from_fn(|i| state.best_dist[i].is_finite().then_some(state.best_seg[i]));
     (state.best_dist, best_seg)
@@ -295,6 +320,59 @@ mod test {
                     }
                 }
             }
+        }
+    }
+
+    fn arb_positions() -> impl Strategy<Value = glam::Vec2> {
+        let pos_range = -100.0..=100.0f32;
+        (pos_range.clone(), pos_range).prop_map(|(x, y)| glam::vec2(x, y))
+    }
+
+    proptest! {
+        #[test]
+        fn find_nearest_segment(segments in Segment::arbitrary_vec(64..256), pos in arb_positions()) {
+            test_find_nearest_segment(segments, pos)
+        }
+    }
+
+    fn test_find_nearest_segment(mut segments: Vec<Segment>, pos: glam::Vec2) {
+        let mut nodes = Vec::with_capacity(segments.len() * 2);
+        build_bvh(&mut segments, &mut nodes);
+
+        let (best_dist, best_seg) = bvh_find_closest_seg(pos, &segments, &nodes);
+        for col in 0..3 {
+            let closest_seg = best_seg[col].map(|seg| (seg, best_dist[col]));
+
+            let actual_closest_seg = {
+                let mut min_seg = None;
+                let mut min_dist = f32::INFINITY;
+                let mut max_ortho = f32::MIN;
+                for (i, seg) in segments.iter().enumerate() {
+                    if !seg.color[col] {
+                        continue;
+                    }
+                    let d = unsigned_dist_point_to_segment_sqr(pos, seg.from, seg.to);
+                    let ortho = orthogonality(pos, seg.from, seg.to);
+                    let less = d <= min_dist - 1e-6;
+                    let equal = (d - min_dist).abs() < 1e-6;
+                    if less || (equal && ortho > max_ortho) {
+                        min_dist = d;
+                        min_seg = Some((i, d));
+                        max_ortho = ortho;
+                    }
+                }
+                min_seg
+            };
+
+            let closest_seg_index = closest_seg.map(|x| x.0);
+            let actual_closest_seg_index = actual_closest_seg.map(|x| x.0);
+            let closest_seg_dist = closest_seg.map(|x| x.1);
+            let actual_closest_seg_dist = actual_closest_seg.map(|x| x.1);
+            assert_eq!(
+                closest_seg_dist, actual_closest_seg_dist,
+                "Actual closest edge is at {actual_closest_seg_index:?} (d = {actual_closest_seg_dist:?}), \
+while calculation yield {closest_seg_index:?} (d = {closest_seg_dist:?})"
+            );
         }
     }
 }

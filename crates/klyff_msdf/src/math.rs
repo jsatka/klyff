@@ -1,5 +1,6 @@
-//! Math calculation
-//! Based on chapter 2 of chlumsky's thesis
+//! Math utilities.
+//!
+//! Based on chapter 2 of chlumsky's thesis.
 
 use glam::{Vec2, vec2};
 
@@ -131,6 +132,15 @@ pub fn signed_dist_point_to_segment(pos: Vec2, from: Vec2, to: Vec2) -> f32 {
     let perpendicular = projected - pos;
     let shortest = projected_clamp - pos;
     cross(tangent, perpendicular).signum() * shortest.length()
+}
+
+// Chlumsky's thesis, Formula 2.43
+pub fn orthogonality(pos: Vec2, from: Vec2, to: Vec2) -> f32 {
+    let tangent = to - from;
+    let t = (pos - from).dot(tangent) / tangent.length_squared();
+    let t_clamp = t.clamp(0., 1.);
+    let projected = from + (to - from) * t_clamp;
+    cross(tangent.normalize(), (pos - projected).normalize()).abs()
 }
 
 pub fn unsigned_dist_point_to_segment_sqr(pos: Vec2, from: Vec2, to: Vec2) -> f32 {
