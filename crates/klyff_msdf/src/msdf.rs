@@ -17,10 +17,11 @@ use glam::Vec2;
 /// - `pos`: Position to calculate MSDF of
 /// - `segs`: Line segments, after being reordered by `build_bvh`.
 /// - `nodes`: BVH nodes, constructed by `build_bvh`.
+/// - `em_size`: Length of 1 em
 ///
 /// # Returns
 /// - Pseudo distance in R, G, B color channels.
-pub(crate) fn msdf_bvh(pos: Vec2, segs: &[Segment], nodes: &[BvhNode]) -> [f32; 3] {
+pub(crate) fn msdf_bvh(pos: Vec2, segs: &[Segment], nodes: &[BvhNode], em_size: f32) -> [u8; 3] {
     let (_, best_seg) = bvh_find_closest_seg(pos, segs, nodes);
     let mut result = [0.; 3];
     for col in 0..3 {
@@ -31,7 +32,11 @@ pub(crate) fn msdf_bvh(pos: Vec2, segs: &[Segment], nodes: &[BvhNode]) -> [f32; 
         }
     }
 
-    result
+    [
+        transform(result[0], em_size),
+        transform(result[1], em_size),
+        transform(result[2], em_size),
+    ]
 }
 
 /// Calculate MTSDF (Multi-channel + true sdf) of a point.
@@ -40,10 +45,11 @@ pub(crate) fn msdf_bvh(pos: Vec2, segs: &[Segment], nodes: &[BvhNode]) -> [f32; 
 /// - `pos`: Position to calculate MTSDF of
 /// - `segs`: Line segments, after being reordered by `build_bvh`.
 /// - `nodes`: BVH nodes, constructed by `build_bvh`.
+/// - `em_size`: Length of 1 em
 ///
 /// # Returns
 /// - Pseudo distance in R, G, B color channels, plus true distance in A color channel.
-pub(crate) fn mtsdf_bvh(pos: Vec2, segs: &[Segment], nodes: &[BvhNode]) -> [f32; 4] {
+pub(crate) fn mtsdf_bvh(pos: Vec2, segs: &[Segment], nodes: &[BvhNode], em_size: f32) -> [u8; 4] {
     let (_, best_seg) = bvh_find_closest_seg(pos, segs, nodes);
     let mut result = [0.; 4];
     result[3] = f32::INFINITY;
@@ -60,7 +66,12 @@ pub(crate) fn mtsdf_bvh(pos: Vec2, segs: &[Segment], nodes: &[BvhNode]) -> [f32;
         result[3] = 0.;
     }
 
-    result
+    [
+        transform(result[0], em_size),
+        transform(result[1], em_size),
+        transform(result[2], em_size),
+        transform(result[3], em_size),
+    ]
 }
 
 /// Calculate MSDF (Multi-channel SDF) of a point.
@@ -73,7 +84,13 @@ pub(crate) fn mtsdf_bvh(pos: Vec2, segs: &[Segment], nodes: &[BvhNode]) -> [f32;
 ///
 /// # Returns
 /// - Pseudo distance in R, G, B color channels.
-pub(crate) fn msdf_grid(pos: Vec2, segs: &[Segment], grid: &Grid, aabb: &Aabb) -> [f32; 3] {
+pub(crate) fn msdf_grid(
+    pos: Vec2,
+    segs: &[Segment],
+    grid: &Grid,
+    aabb: &Aabb,
+    em_size: f32,
+) -> [u8; 3] {
     let mut result = [0.; 3];
     for col in 0..3 {
         let (_, best_seg) = grid_find_closest_seg(pos, segs, grid, aabb, col);
@@ -84,7 +101,11 @@ pub(crate) fn msdf_grid(pos: Vec2, segs: &[Segment], grid: &Grid, aabb: &Aabb) -
         }
     }
 
-    result
+    [
+        transform(result[0], em_size),
+        transform(result[1], em_size),
+        transform(result[2], em_size),
+    ]
 }
 
 /// Calculate MTSDF (Multi-channel + true sdf) of a point.
@@ -96,7 +117,13 @@ pub(crate) fn msdf_grid(pos: Vec2, segs: &[Segment], grid: &Grid, aabb: &Aabb) -
 ///
 /// # Returns
 /// - Pseudo distance in R, G, B color channels, plus true distance in A color channel.
-pub(crate) fn mtsdf_grid(pos: Vec2, segs: &[Segment], grid: &Grid, aabb: &Aabb) -> [f32; 4] {
+pub(crate) fn mtsdf_grid(
+    pos: Vec2,
+    segs: &[Segment],
+    grid: &Grid,
+    aabb: &Aabb,
+    em_size: f32,
+) -> [u8; 4] {
     let mut result = [0.; 4];
     result[3] = f32::INFINITY;
     for col in 0..3 {
@@ -113,5 +140,15 @@ pub(crate) fn mtsdf_grid(pos: Vec2, segs: &[Segment], grid: &Grid, aabb: &Aabb) 
         result[3] = 0.;
     }
 
-    result
+    [
+        transform(result[0], em_size),
+        transform(result[1], em_size),
+        transform(result[2], em_size),
+        transform(result[3], em_size),
+    ]
+}
+
+#[inline]
+fn transform(dist: f32, em_size: f32) -> u8 {
+    ((dist / em_size + 0.5).clamp(0., 1.) * 255.) as u8
 }

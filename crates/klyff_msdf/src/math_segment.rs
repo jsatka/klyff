@@ -2,6 +2,7 @@
 //!
 //! Based on chapter 2 of chlumsky's thesis.
 
+use super::math_curve::cross;
 use glam::{Vec2, vec2};
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -34,9 +35,9 @@ pub(crate) enum Axis {
 
 /// A bounding box.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Aabb {
-    pub(crate) min: Vec2,
-    pub(crate) max: Vec2,
+pub struct Aabb {
+    pub min: Vec2,
+    pub max: Vec2,
 }
 
 impl Aabb {
@@ -49,7 +50,7 @@ impl Aabb {
     }
 
     /// Check if a bounding box is wholely contained inside this bounding box.
-    pub(crate) fn contains(&self, other: &Self) -> bool {
+    pub fn contains(&self, other: &Self) -> bool {
         let xr = self.min.x..=self.max.x;
         let yr = self.min.y..=self.max.y;
         xr.contains(&other.min.x)
@@ -59,19 +60,19 @@ impl Aabb {
     }
 
     /// Check if a point belong to this bounding box.
-    pub(crate) fn contains_pos(&self, pos: Vec2) -> bool {
+    pub fn contains_pos(&self, pos: Vec2) -> bool {
         let xr = self.min.x..=self.max.x;
         let yr = self.min.y..=self.max.y;
         xr.contains(&pos.x) && yr.contains(&pos.y)
     }
 
     /// Corner with maximum x and minimum y component.
-    pub(crate) fn maxx_miny(&self) -> Vec2 {
+    pub fn maxx_miny(&self) -> Vec2 {
         vec2(self.max.x, self.min.y)
     }
 
     /// Corner with minimum x and maximum y component.
-    pub(crate) fn minx_maxy(&self) -> Vec2 {
+    pub fn minx_maxy(&self) -> Vec2 {
         vec2(self.min.x, self.max.y)
     }
 }
@@ -133,10 +134,6 @@ pub(crate) fn pseudo_signed_dist_point_to_segment(pos: Vec2, from: Vec2, to: Vec
     let projected = from + (to - from) * t;
     let perpendicular = projected - pos;
     cross(tangent, perpendicular).signum() * perpendicular.length()
-}
-
-fn cross(v1: Vec2, v2: Vec2) -> f32 {
-    v1.x * v2.y - v1.y * v2.x
 }
 
 /// Unsigned distance from a point to an AABB, squared.
