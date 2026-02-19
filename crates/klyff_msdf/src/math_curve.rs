@@ -2,7 +2,8 @@
 //!
 //! Based on chapter 2 of chlumsky's thesis.
 
-use glam::{Vec2, vec2};
+use crate::math_segment::distance_point_to_line;
+use glam::Vec2;
 
 pub fn line(t: f32, p0: Vec2, p1: Vec2) -> Vec2 {
     p0 + t * (p1 - p0)
@@ -33,7 +34,7 @@ pub fn flatten_quad<T>(
     p: [Vec2; 3],
     pixel_len: f32,
     segs: &mut Vec<T>,
-    to_seg: impl Fn(Vec2, Vec2) -> T,
+    to_seg: &impl Fn(Vec2, Vec2) -> T,
 ) {
     let [p0, p1, p2] = p;
     let p01 = p0.midpoint(p1);
@@ -51,13 +52,12 @@ pub fn flatten_quad<T>(
     }
 }
 
-// the alternative is harder to read
-#[allow(clippy::too_many_arguments)]
+/// Flattening a cubic bezier by recursively subdividing with de casteljau.
 pub fn flatten_cube<T>(
     p: [Vec2; 4],
     pixel_len: f32,
     segs: &mut Vec<T>,
-    to_seg: impl Fn(Vec2, Vec2) -> T,
+    to_seg: &impl Fn(Vec2, Vec2) -> T,
 ) {
     let [p0, p1, p2, p3] = p;
     let (p01, p012, mid, p123, p23) = split_cube(p0, p1, p2, p3);
@@ -76,11 +76,15 @@ pub fn flatten_cube<T>(
 }
 
 fn flat_enough_quad(p0: Vec2, p1: Vec2, p2: Vec2, pixel_len: f32) -> bool {
-    todo!()
+    let d = p0 - p1 * 2.0 + p2;
+    let error = d.length_squared() / 16.0;
+    error <= (pixel_len * pixel_len)
 }
 
 fn flat_enough_cube(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, pixel_len: f32) -> bool {
-    todo!()
+    let d1 = distance_point_to_line(p1, p0, p3);
+    let d2 = distance_point_to_line(p2, p0, p3);
+    d1.max(d2) <= pixel_len
 }
 
 pub fn split_cube(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2) -> (Vec2, Vec2, Vec2, Vec2, Vec2) {

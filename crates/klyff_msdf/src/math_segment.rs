@@ -83,7 +83,8 @@ impl Aabb {
 pub(crate) fn signed_dist_point_to_segment(pos: Vec2, from: Vec2, to: Vec2) -> f32 {
     let tangent = to - from;
     if tangent.length_squared() <= 1e-6 {
-        return (pos - from).length_squared();
+        let perpendicular = pos - from.midpoint(to);
+        return cross(tangent, perpendicular).signum() * (pos - from).length_squared();
     }
     // Can NOT use clamped t for sign calculation here, since the cross product might flip sign
     // when the point is outside the [0, 1] range.
@@ -128,12 +129,20 @@ pub(crate) fn unsigned_dist_point_to_segment_sqr(pos: Vec2, from: Vec2, to: Vec2
 pub(crate) fn pseudo_signed_dist_point_to_segment(pos: Vec2, from: Vec2, to: Vec2) -> f32 {
     let tangent = to - from;
     if tangent.length_squared() <= 1e-6 {
-        return (pos - from).length();
+        let perpendicular = pos - from.midpoint(to);
+        return cross(tangent, perpendicular).signum() * (pos - from).length_squared();
     }
     let t = (pos - from).dot(tangent) / tangent.length_squared();
     let projected = from + (to - from) * t;
     let perpendicular = projected - pos;
     cross(tangent, perpendicular).signum() * perpendicular.length()
+}
+
+pub(crate) fn distance_point_to_line(pos: Vec2, from: Vec2, to: Vec2) -> f32 {
+    let v1 = to - from;
+    let v2 = pos - from;
+    let perp_dot = (v1.perp_dot(v2)).abs();
+    perp_dot / v1.length()
 }
 
 /// Unsigned distance from a point to an AABB, squared.

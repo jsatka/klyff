@@ -19,6 +19,7 @@ use math_segment::Segment;
 pub struct MsdfGenerator {
     cached_segment_vec: Vec<Segment>,
     cached_nodes: Vec<BvhNode>,
+    cached_color: Vec<u8>,
 }
 
 impl MsdfGenerator {
@@ -27,6 +28,7 @@ impl MsdfGenerator {
         Self {
             cached_segment_vec: vec![],
             cached_nodes: vec![],
+            cached_color: vec![],
         }
     }
 
@@ -48,7 +50,7 @@ impl MsdfGenerator {
         provider: &mut Provider,
         id: Provider::GlyphId,
         draw_settings: Provider::DrawSettings,
-        writer: &mut impl TextureWriterMsdf,
+        writer: &mut impl TextureWriter,
     ) -> Result<(), ReadGlyphOutlineError<Provider::ReadFontError>> {
         self.cached_segment_vec.clear();
 
@@ -71,18 +73,31 @@ impl MsdfGenerator {
         self.cached_nodes.clear();
         self.cached_nodes.reserve(self.cached_segment_vec.len() * 2);
         bvh::build_bvh(&mut self.cached_segment_vec, &mut self.cached_nodes);
-        for x in 0..rect.size_x {
-            let xt = (x as f32 + 0.5) / rect.size_x as f32;
+
+        let rect_size_x = rect.max_x - rect.min_x;
+        let rect_size_y = rect.max_y - rect.min_y;
+        self.cached_color.resize(rect_size_x * rect_size_y * 3, 0);
+        self.cached_color.fill(0);
+
+        for x in rect.min_x + rect.padding_x..rect.max_x - rect.padding_x {
+            let i = x - rect.min_x;
+            let xt = (x as f32 + 0.5) / rect_size_x as f32;
             let xbound = bound.min.x + bound_size.x * xt;
-            for y in 0..rect.size_y {
-                let yt = (y as f32 + 0.5) / rect.size_y as f32;
+            for y in rect.min_y + rect.padding_y..rect.max_y - rect.padding_y {
+                let j = y - rect.min_y;
+                let yt = (y as f32 + 0.5) / rect_size_y as f32;
                 let ybound = bound.min.y + bound_size.y * yt;
                 let pos = glam::vec2(xbound, ybound);
                 let color =
                     msdf::msdf_bvh(pos, &self.cached_segment_vec, &self.cached_nodes, em_size);
-                writer.write_to_pixel(x, y, color);
+                self.cached_color[i * rect_size_x + j] = color[0];
+                self.cached_color[i * rect_size_x + j + 1] = color[1];
+                self.cached_color[i * rect_size_x + j + 2] = color[2];
             }
         }
+
+        msdf::collision_correct(&mut self.cached_color, rect_size_x, rect_size_y, 3);
+        writer.write_to_texture(&self.cached_color, rect);
 
         Ok(())
     }
@@ -105,7 +120,7 @@ impl MsdfGenerator {
         provider: &mut Provider,
         id: Provider::GlyphId,
         draw_settings: Provider::DrawSettings,
-        writer: &mut impl TextureWriterMtsdf,
+        writer: &mut impl TextureWriter,
     ) -> Result<(), ReadGlyphOutlineError<Provider::ReadFontError>> {
         self.cached_segment_vec.clear();
 
@@ -125,18 +140,32 @@ impl MsdfGenerator {
         let pixel_height = (bound_size.y * px_per_font_unit).round() as usize;
         let rect = writer.allocate_glyph(pixel_width, pixel_height);
 
-        for x in rect.padding_x..(rect.size_x - rect.padding_x) {
-            let xt = (x as f32 + 0.5) / rect.size_x as f32;
+        let rect_size_x = rect.max_x - rect.min_x;
+        let rect_size_y = rect.max_y - rect.min_y;
+        self.cached_color.resize(rect_size_x * rect_size_y * 3, 0);
+        self.cached_color.fill(0);
+
+        for x in rect.min_x + rect.padding_x..rect.max_x - rect.padding_x {
+            let i = x - rect.min_x;
+            let xt = (x as f32 + 0.5) / rect_size_x as f32;
             let xbound = bound.min.x + bound_size.x * xt;
-            for y in rect.padding_y..(rect.size_y - rect.padding_y) {
-                let yt = (y as f32 + 0.5) / rect.size_y as f32;
+            for y in rect.min_y + rect.padding_y..rect.max_y - rect.padding_y {
+                let j = y - rect.min_y;
+                let yt = (y as f32 + 0.5) / rect_size_y as f32;
                 let ybound = bound.min.y + bound_size.y * yt;
                 let pos = glam::vec2(xbound, ybound);
                 let color =
                     msdf::mtsdf_bvh(pos, &self.cached_segment_vec, &self.cached_nodes, em_size);
-                writer.write_to_pixel(x, y, color);
+
+                self.cached_color[i * rect_size_x + j] = color[0];
+                self.cached_color[i * rect_size_x + j + 1] = color[1];
+                self.cached_color[i * rect_size_x + j + 2] = color[2];
+                self.cached_color[i * rect_size_x + j + 3] = color[3];
             }
         }
+
+        msdf::collision_correct(&mut self.cached_color, rect_size_x, rect_size_y, 4);
+        writer.write_to_texture(&self.cached_color, rect);
 
         Ok(())
     }
@@ -144,8 +173,10 @@ impl MsdfGenerator {
 
 /// Rect in texture space.
 pub struct GlyphRect {
-    pub size_x: usize,
-    pub size_y: usize,
+    pub min_x: usize,
+    pub min_y: usize,
+    pub max_x: usize,
+    pub max_y: usize,
     pub padding_x: usize,
     pub padding_y: usize,
 }
@@ -203,22 +234,12 @@ pub enum ReadGlyphOutlineError<Inner> {
     Other(Inner),
 }
 
-pub trait TextureWriterMsdf {
+pub trait TextureWriter {
     fn pixels_per_em(&self) -> f32;
 
     /// Allocate a region in the texture for the glyph.
     fn allocate_glyph(&mut self, width: usize, height: usize) -> GlyphRect;
 
     /// Write color data to a pixel of the texture.
-    fn write_to_pixel(&mut self, x: usize, y: usize, color: [u8; 3]);
-}
-
-pub trait TextureWriterMtsdf {
-    fn pixels_per_em(&self) -> f32;
-
-    /// Allocate a region in the texture for the glyph.
-    fn allocate_glyph(&mut self, width: usize, height: usize) -> GlyphRect;
-
-    /// Write color data to a pixel of the texture.
-    fn write_to_pixel(&mut self, x: usize, y: usize, color: [u8; 4]);
+    fn write_to_texture(&mut self, data: &[u8], rect: GlyphRect);
 }

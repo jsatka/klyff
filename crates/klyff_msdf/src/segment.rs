@@ -131,7 +131,7 @@ impl<'a> SegmentCollector<'a> {
                 [p0, p1, p2],
                 self.len_per_pixel,
                 &mut self.segs,
-                |from: Vec2, to: Vec2| Segment {
+                &|from: Vec2, to: Vec2| Segment {
                     from,
                     to,
                     color: self.color,
@@ -171,7 +171,7 @@ impl<'a> SegmentCollector<'a> {
                 [p0, p11, p21, pm],
                 self.len_per_pixel,
                 &mut self.segs,
-                |from: Vec2, to: Vec2| Segment {
+                &|from: Vec2, to: Vec2| Segment {
                     from,
                     to,
                     color: self.color,
@@ -185,7 +185,7 @@ impl<'a> SegmentCollector<'a> {
                 [pm, p12, p22, p3],
                 self.len_per_pixel,
                 &mut self.segs,
-                |from: Vec2, to: Vec2| Segment {
+                &|from: Vec2, to: Vec2| Segment {
                     from,
                     to,
                     color: self.color,
@@ -196,7 +196,7 @@ impl<'a> SegmentCollector<'a> {
                 [p0, p1, p2, p3],
                 self.len_per_pixel,
                 &mut self.segs,
-                |from: Vec2, to: Vec2| Segment {
+                &|from: Vec2, to: Vec2| Segment {
                     from,
                     to,
                     color: self.color,
