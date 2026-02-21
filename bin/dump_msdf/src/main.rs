@@ -1,0 +1,266 @@
+use image::GenericImage;
+use klyff_msdf::{
+    FontProvider, GlyphRect, MsdfGenerator, SkrifaFontProvider, TextureWriter, median,
+};
+use skrifa::MetadataProvider;
+
+struct MsdfTexture {
+    ppem: f32,
+    data: Vec<u8>,
+    rect: klyff_msdf::GlyphRect,
+}
+impl MsdfTexture {
+    fn clear(&mut self) {
+        self.data.clear();
+        self.rect = GlyphRect::default();
+    }
+}
+
+impl TextureWriter for MsdfTexture {
+    fn pixels_per_em(&self) -> f32 {
+        self.ppem
+    }
+
+    fn allocate_glyph(&mut self, width: usize, height: usize) -> klyff_msdf::GlyphRect {
+        klyff_msdf::GlyphRect {
+            min_x: 0,
+            min_y: 0,
+            max_x: width + 20,
+            max_y: height + 20,
+            padding_x: 10,
+            padding_y: 10,
+        }
+    }
+
+    fn write_to_texture(&mut self, data: &[u8], rect: klyff_msdf::GlyphRect) {
+        self.data = data.to_vec();
+        self.rect = rect;
+    }
+}
+
+use std::path::PathBuf;
+xflags::xflags! {
+    cmd dump {
+        optional -f,--from from_glyphid: u32
+        optional -t,--to to_glyphid: u32
+        repeated font_paths: PathBuf
+        required -o,--out output_path: PathBuf
+    }
+}
+fn main() {
+    let flag = Dump::from_env_or_exit();
+    for font_path in flag.font_paths {
+        let name = font_path
+            .file_stem()
+            .and_then(|x| x.to_str())
+            .unwrap_or("unknown");
+        let font_bytes = match std::fs::read(&font_path) {
+            Ok(x) => x,
+            Err(e) => {
+                eprintln!("Could not read font file: {e}");
+                return;
+            }
+        };
+
+        test_render_with_font(name, &font_bytes, &flag.out, flag.from, flag.to);
+    }
+}
+
+fn test_render_with_font(
+    name: &str,
+    font_data: &[u8],
+    output: &std::path::Path,
+    from: Option<u32>,
+    to: Option<u32>,
+) {
+    let font_ref = skrifa::FontRef::new(font_data).expect("Can read font");
+    let skrifa_provider = SkrifaFontProvider::new(font_ref.clone());
+
+    const PPEM: f32 = 100.;
+    let mut generator = MsdfGenerator::new();
+
+    let mut msdf_writer = MsdfTexture {
+        ppem: PPEM,
+        data: vec![],
+        rect: klyff_msdf::GlyphRect::default(),
+    };
+    let mut mtsdf_writer = MsdfTexture {
+        ppem: PPEM,
+        data: vec![],
+        rect: klyff_msdf::GlyphRect::default(),
+    };
+
+    let mut swash_context = swash::scale::ScaleContext::new();
+    let mut swash_scaler = swash_context
+        .builder(swash::FontRef::from_index(font_data, 0).expect("Can read font"))
+        .size(PPEM)
+        .build();
+    let sources = [swash::scale::Source::Outline];
+
+    for (glyph_id, _) in font_ref.outline_glyphs().iter() {
+        if from.is_some_and(|from| glyph_id.to_u32() < from)
+            || to.is_some_and(|to| glyph_id.to_u32() > to)
+        {
+            continue;
+        }
+
+        let Some(swash_image) = swash::scale::Render::new(&sources)
+            .format(swash::zeno::Format::Alpha)
+            .render(&mut swash_scaler, glyph_id.to_u32() as u16)
+        else {
+            continue;
+        };
+        let em_size = skrifa_provider.length_per_em(glyph_id, &());
+
+        assert!(
+            matches!(swash_image.content, swash::scale::image::Content::Mask),
+            "Swash should rasterize to 8-bit mask bitmap"
+        );
+
+        msdf_writer.clear();
+        match generator.generate_msdf(&skrifa_provider, glyph_id, (), &mut msdf_writer) {
+            Ok(_) => {}
+            Err(klyff_msdf::ReadGlyphOutlineError::ShouldRasterize) => {}
+            Err(klyff_msdf::ReadGlyphOutlineError::NotFound) => {
+                panic!("Glyph not found for {glyph_id}");
+            }
+            Err(klyff_msdf::ReadGlyphOutlineError::Other(e)) => {
+                panic!("Error encountered with glyph {glyph_id}: {e}");
+            }
+        }
+
+        mtsdf_writer.clear();
+        match generator.generate_mtsdf(&skrifa_provider, glyph_id, (), &mut mtsdf_writer) {
+            Ok(_) => {}
+            Err(klyff_msdf::ReadGlyphOutlineError::ShouldRasterize) => {}
+            Err(klyff_msdf::ReadGlyphOutlineError::NotFound) => {
+                panic!("Glyph not found for {glyph_id}");
+            }
+            Err(klyff_msdf::ReadGlyphOutlineError::Other(e)) => {
+                panic!("Error encountered with glyph {glyph_id}: {e}");
+            }
+        }
+
+        let rect = msdf_writer.rect;
+        let width = rect.max_x - rect.min_x;
+        let height = rect.max_y - rect.min_y;
+        let inner_width = swash_image.placement.width as usize;
+        let inner_height = swash_image.placement.height as usize;
+
+        let msdf_source_image = image::RgbImage::from_raw(
+            width as u32,
+            height as u32,
+            std::mem::take(&mut msdf_writer.data),
+        )
+        .expect("Valid image data");
+        if msdf_source_image.width() == 0 || msdf_source_image.height() == 0 {
+            continue;
+        }
+        let mtsdf_source_image = image::RgbaImage::from_raw(
+            width as u32,
+            height as u32,
+            std::mem::take(&mut mtsdf_writer.data),
+        )
+        .expect("Valid image data");
+        if mtsdf_source_image.width() == 0 || mtsdf_source_image.height() == 0 {
+            continue;
+        }
+
+        let msdf_image = {
+            let mut data = vec![0; inner_width * inner_height];
+            for (j, y) in (rect.min_y + rect.padding_y..rect.max_y - rect.padding_y).enumerate() {
+                for (i, x) in (rect.min_x + rect.padding_x..rect.max_x - rect.padding_x).enumerate()
+                {
+                    let [r, g, b] = image::imageops::sample_bilinear(
+                        &msdf_source_image,
+                        (x as f32 + 0.5) / (width as f32),
+                        (y as f32 + 0.5) / (height as f32),
+                    )
+                    .expect("Valid pixel")
+                    .0;
+                    let m = median(r, g, b);
+                    data[j * inner_width + i] = dist_to_color(m, em_size);
+                }
+            }
+
+            to_dyn_image(data, inner_width as u32, inner_height as u32)
+        };
+
+        let (mtsdf_pseudo_image, mtsdf_true_image) = {
+            let mut pseudo = vec![0; inner_width * inner_height];
+            let mut true_dist = vec![0; inner_width * inner_height];
+            for (j, y) in (rect.min_y + rect.padding_y..rect.max_y - rect.padding_y).enumerate() {
+                for (i, x) in (rect.min_x + rect.padding_x..rect.max_x - rect.padding_x).enumerate()
+                {
+                    let [r, g, b, a] = image::imageops::sample_bilinear(
+                        &mtsdf_source_image,
+                        (x as f32 + 0.5) / (width as f32),
+                        (y as f32 + 0.5) / (height as f32),
+                    )
+                    .expect("Valid pixel")
+                    .0;
+                    let m = median(r, g, b);
+
+                    pseudo[j * inner_width + i] = dist_to_color(m, em_size);
+                    true_dist[j * inner_width + i] = dist_to_color(a, em_size);
+                }
+            }
+
+            (
+                to_dyn_image(pseudo, inner_width as u32, inner_height as u32),
+                to_dyn_image(true_dist, inner_width as u32, inner_height as u32),
+            )
+        };
+        let swash_data = swash_image.data;
+        let swash_image = to_dyn_image(
+            swash_data,
+            swash_image.placement.width,
+            swash_image.placement.height,
+        );
+
+        // compare the data with some tolerance
+        dump_image(
+            output,
+            name,
+            glyph_id.to_u32(),
+            &[
+                image::DynamicImage::ImageRgb8(msdf_source_image),
+                image::DynamicImage::ImageRgba8(mtsdf_source_image),
+                msdf_image,
+                mtsdf_pseudo_image,
+                mtsdf_true_image,
+                swash_image,
+            ],
+        );
+    }
+}
+
+fn dist_to_color(m: u8, em_size: f32) -> u8 {
+    let dist = ((m as f32) / 255. - 0.5) * (em_size * 0.25);
+    let w = (dist / (em_size * 0.006)).clamp(-1., 1.);
+    ((w + 1.) / 2. * 255.) as u8
+}
+
+fn to_dyn_image(data: Vec<u8>, width: u32, height: u32) -> image::DynamicImage {
+    image::DynamicImage::ImageLuma8(
+        image::GrayImage::from_raw(width, height, data).expect("Valid image data"),
+    )
+}
+
+fn dump_image(output: &std::path::Path, name: &str, id: u32, images: &[image::DynamicImage]) {
+    let width = images.iter().map(|x| x.width()).sum::<u32>();
+    let height = images.iter().map(|x| x.height()).max().expect("Not empty");
+
+    let mut canvas = image::RgbaImage::new(width, height);
+    let mut x_offset = 0;
+    for img in images {
+        canvas
+            .copy_from(&img.to_rgba8(), x_offset, 0)
+            .expect("Size should be correct");
+        x_offset += img.width()
+    }
+
+    let output_path = output.join(format!("{}_{}.png", name, id));
+    std::fs::create_dir_all(output_path.parent().expect("Valid path")).expect("Valid path");
+    canvas.save(&output_path).expect("Failed to save image");
+}

@@ -1,3 +1,4 @@
+mod brute_force;
 mod bvh;
 mod grid;
 mod math_curve;
@@ -7,10 +8,14 @@ mod segment;
 mod skrifa;
 
 pub use math_segment::Aabb;
-pub use segment::{SegmentCollectionResult, SegmentCollector};
+pub use msdf::median;
+pub use segment::SegmentCollector;
 
 use bvh::BvhNode;
 use math_segment::Segment;
+
+#[cfg(feature = "skrifa")]
+pub use skrifa::SkrifaFontProvider;
 
 /// MSDF texture generator.
 ///
@@ -47,7 +52,7 @@ impl MsdfGenerator {
     /// can choose to rasterize glyphs without outlines instead.
     pub fn generate_msdf<Provider: FontProvider>(
         &mut self,
-        provider: &mut Provider,
+        provider: &Provider,
         id: Provider::GlyphId,
         draw_settings: Provider::DrawSettings,
         writer: &mut impl TextureWriter,
@@ -59,16 +64,18 @@ impl MsdfGenerator {
 
         let mut collector =
             SegmentCollector::new(&mut self.cached_segment_vec, em_size / pixel_per_em);
-        provider.collect_outline(id, &draw_settings, &mut collector)?;
-        let Some(bound) = collector.finish().bound else {
-            return Err(ReadGlyphOutlineError::EmptyOutline);
-        };
+        let bound = provider.collect_outline(id, &draw_settings, &mut collector)?;
+        if self.cached_segment_vec.is_empty() {
+            return Ok(());
+        }
 
-        let px_per_font_unit = pixel_per_em / em_size;
         let bound_size = bound.max - bound.min;
-        let pixel_width = (bound_size.x * px_per_font_unit).round() as usize;
-        let pixel_height = (bound_size.y * px_per_font_unit).round() as usize;
-        let rect = writer.allocate_glyph(pixel_width, pixel_height);
+        let rect = {
+            let px_per_font_unit = pixel_per_em / em_size;
+            let pixel_width = (bound_size.x * px_per_font_unit).round() as usize;
+            let pixel_height = (bound_size.y * px_per_font_unit).round() as usize;
+            writer.allocate_glyph(pixel_width, pixel_height)
+        };
 
         self.cached_nodes.clear();
         self.cached_nodes.reserve(self.cached_segment_vec.len() * 2);
@@ -79,20 +86,24 @@ impl MsdfGenerator {
         self.cached_color.resize(rect_size_x * rect_size_y * 3, 0);
         self.cached_color.fill(0);
 
-        for x in rect.min_x + rect.padding_x..rect.max_x - rect.padding_x {
+        for x in rect.min_x..rect.max_x {
             let i = x - rect.min_x;
-            let xt = (x as f32 + 0.5) / rect_size_x as f32;
+            let xt = (x as f32 + 0.5 - rect.padding_x as f32)
+                / (rect_size_x - rect.padding_x * 2) as f32;
             let xbound = bound.min.x + bound_size.x * xt;
-            for y in rect.min_y + rect.padding_y..rect.max_y - rect.padding_y {
-                let j = y - rect.min_y;
-                let yt = (y as f32 + 0.5) / rect_size_y as f32;
+            for y in rect.min_y..rect.max_y {
+                let j = (rect.max_y - 1) - y;
+                let yt = (y as f32 + 0.5 - rect.padding_x as f32)
+                    / (rect_size_y - rect.padding_y * 2) as f32;
                 let ybound = bound.min.y + bound_size.y * yt;
                 let pos = glam::vec2(xbound, ybound);
                 let color =
                     msdf::msdf_bvh(pos, &self.cached_segment_vec, &self.cached_nodes, em_size);
-                self.cached_color[i * rect_size_x + j] = color[0];
-                self.cached_color[i * rect_size_x + j + 1] = color[1];
-                self.cached_color[i * rect_size_x + j + 2] = color[2];
+
+                let offset = (j * rect_size_x + i) * 3;
+                self.cached_color[offset] = color[0];
+                self.cached_color[offset + 1] = color[1];
+                self.cached_color[offset + 2] = color[2];
             }
         }
 
@@ -117,7 +128,7 @@ impl MsdfGenerator {
     /// can choose to rasterize glyphs without outlines instead.
     pub fn generate_mtsdf<Provider: FontProvider>(
         &mut self,
-        provider: &mut Provider,
+        provider: &Provider,
         id: Provider::GlyphId,
         draw_settings: Provider::DrawSettings,
         writer: &mut impl TextureWriter,
@@ -129,38 +140,47 @@ impl MsdfGenerator {
 
         let mut collector =
             SegmentCollector::new(&mut self.cached_segment_vec, em_size / pixel_per_em);
-        provider.collect_outline(id, &draw_settings, &mut collector)?;
-        let Some(bound) = collector.finish().bound else {
-            return Err(ReadGlyphOutlineError::EmptyOutline);
-        };
+        let bound = provider.collect_outline(id, &draw_settings, &mut collector)?;
+        if self.cached_segment_vec.is_empty() {
+            return Ok(());
+        }
 
-        let px_per_font_unit = pixel_per_em / em_size;
+        self.cached_nodes.clear();
+        self.cached_nodes.reserve(self.cached_segment_vec.len() * 2);
+        bvh::build_bvh(&mut self.cached_segment_vec, &mut self.cached_nodes);
+
         let bound_size = bound.max - bound.min;
-        let pixel_width = (bound_size.x * px_per_font_unit).round() as usize;
-        let pixel_height = (bound_size.y * px_per_font_unit).round() as usize;
-        let rect = writer.allocate_glyph(pixel_width, pixel_height);
+        let rect = {
+            let px_per_font_unit = pixel_per_em / em_size;
+            let pixel_width = (bound_size.x * px_per_font_unit).round() as usize;
+            let pixel_height = (bound_size.y * px_per_font_unit).round() as usize;
+            writer.allocate_glyph(pixel_width, pixel_height)
+        };
 
         let rect_size_x = rect.max_x - rect.min_x;
         let rect_size_y = rect.max_y - rect.min_y;
-        self.cached_color.resize(rect_size_x * rect_size_y * 3, 0);
+        self.cached_color.resize(rect_size_x * rect_size_y * 4, 0);
         self.cached_color.fill(0);
 
-        for x in rect.min_x + rect.padding_x..rect.max_x - rect.padding_x {
+        for x in rect.min_x..rect.max_x {
             let i = x - rect.min_x;
-            let xt = (x as f32 + 0.5) / rect_size_x as f32;
+            let xt = (x as f32 + 0.5 - rect.padding_x as f32)
+                / (rect_size_x - rect.padding_x * 2) as f32;
             let xbound = bound.min.x + bound_size.x * xt;
-            for y in rect.min_y + rect.padding_y..rect.max_y - rect.padding_y {
-                let j = y - rect.min_y;
-                let yt = (y as f32 + 0.5) / rect_size_y as f32;
+            for y in rect.min_y..rect.max_y {
+                let j = (rect.max_y - 1) - y;
+                let yt = (y as f32 + 0.5 - rect.padding_x as f32)
+                    / (rect_size_y - rect.padding_y * 2) as f32;
                 let ybound = bound.min.y + bound_size.y * yt;
                 let pos = glam::vec2(xbound, ybound);
                 let color =
                     msdf::mtsdf_bvh(pos, &self.cached_segment_vec, &self.cached_nodes, em_size);
 
-                self.cached_color[i * rect_size_x + j] = color[0];
-                self.cached_color[i * rect_size_x + j + 1] = color[1];
-                self.cached_color[i * rect_size_x + j + 2] = color[2];
-                self.cached_color[i * rect_size_x + j + 3] = color[3];
+                let offset = (j * rect_size_x + i) * 4;
+                self.cached_color[offset] = color[0];
+                self.cached_color[offset + 1] = color[1];
+                self.cached_color[offset + 2] = color[2];
+                self.cached_color[offset + 3] = color[3];
             }
         }
 
@@ -172,6 +192,7 @@ impl MsdfGenerator {
 }
 
 /// Rect in texture space.
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GlyphRect {
     pub min_x: usize,
     pub min_y: usize,
@@ -179,22 +200,6 @@ pub struct GlyphRect {
     pub max_y: usize,
     pub padding_x: usize,
     pub padding_y: usize,
-}
-
-/// Result of glyph outline collection from font data.
-pub struct GlyphOutlineInfo<'a> {
-    collector: SegmentCollector<'a>,
-    em_size: f32,
-}
-impl<'a> GlyphOutlineInfo<'a> {
-    /// Create the instance.
-    ///
-    /// # Parameters
-    /// - `collector`: The segment collector instance.
-    /// - `em_size`: The size in font unit that corresponds to 1 em.
-    pub fn new(collector: SegmentCollector<'a>, em_size: f32) -> Self {
-        Self { collector, em_size }
-    }
 }
 
 pub trait FontProvider {
@@ -206,7 +211,7 @@ pub trait FontProvider {
     ///
     /// # Parameters
     /// - `id`: Identifier of the glyph, may be used if this provider provides more than one font.
-    fn length_per_em(&mut self, id: Self::GlyphId, settings: &Self::DrawSettings) -> f32;
+    fn length_per_em(&self, id: Self::GlyphId, settings: &Self::DrawSettings) -> f32;
 
     /// Collect the outline of a glyph.
     ///
@@ -220,16 +225,15 @@ pub trait FontProvider {
     /// - Implementors may error if a glyph is not found, if a glyph doesn't have any outline and
     ///   should be rasterized instead, or any other error when reading font data.
     fn collect_outline<'collect>(
-        &mut self,
+        &self,
         id: Self::GlyphId,
         settings: &Self::DrawSettings,
         collector: &mut SegmentCollector<'collect>,
-    ) -> Result<(), ReadGlyphOutlineError<Self::ReadFontError>>;
+    ) -> Result<Aabb, ReadGlyphOutlineError<Self::ReadFontError>>;
 }
 
 pub enum ReadGlyphOutlineError<Inner> {
     NotFound,
-    EmptyOutline,
     ShouldRasterize,
     Other(Inner),
 }

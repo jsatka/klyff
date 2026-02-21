@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "bin/dump_msdf",
     "crates/klyff",
     "crates/klyff_msdf",
 ]
@@ -16,6 +17,10 @@ glam = "0.31.0"
 skrifa = { version = "0.40.0", default-features = false, features = ["std"] }
 swash = { version = "0.2.6" }
 wgpu = { version = "27.0.1", default-features = false, features = ["std", "wgsl"] }
+geo-booleanop = "0.2.1"
 
 proptest = "1.10.0"
 proptest-derive = "0.8.0"
+image = "0.25.9"
+
+xflags = "0.3.2"

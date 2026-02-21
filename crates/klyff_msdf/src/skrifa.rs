@@ -1,5 +1,5 @@
 #[cfg(feature = "skrifa")]
-use crate::{FontProvider, ReadGlyphOutlineError, SegmentCollector};
+use crate::{Aabb, FontProvider, ReadGlyphOutlineError, SegmentCollector};
 
 #[cfg(feature = "skrifa")]
 pub struct SkrifaFontProvider<'a> {
@@ -16,21 +16,28 @@ impl<'a> SkrifaFontProvider<'a> {
 #[cfg(feature = "skrifa")]
 impl<'a> FontProvider for SkrifaFontProvider<'a> {
     type GlyphId = skrifa::GlyphId;
-    type DrawSettings = (skrifa::prelude::Size, skrifa::prelude::LocationRef<'a>);
+    type DrawSettings = ();
     type ReadFontError = skrifa::outline::DrawError;
 
     fn collect_outline<'collect>(
-        &mut self,
+        &self,
         id: Self::GlyphId,
-        (size, location): &Self::DrawSettings,
+        _: &Self::DrawSettings,
         collector: &mut SegmentCollector<'collect>,
-    ) -> Result<(), ReadGlyphOutlineError<Self::ReadFontError>> {
+    ) -> Result<Aabb, ReadGlyphOutlineError<Self::ReadFontError>> {
         use skrifa::{MetadataProvider, raw::TableProvider};
 
         let outlines = self.font.outline_glyphs();
         let font = &self.font;
 
-        let Some(glyph) = outlines.get(id) else {
+        let (Some(glyph), Some(bound)) = (
+            outlines.get(id),
+            font.glyph_metrics(
+                skrifa::prelude::Size::unscaled(),
+                skrifa::prelude::LocationRef::default(),
+            )
+            .bounds(id),
+        ) else {
             if let Ok(colr) = font.colr()
                 && (colr.v0_base_glyph(id).is_ok_and(|x| x.is_some())
                     || colr.v1_base_glyph(id).is_ok_and(|x| x.is_some()))
@@ -54,18 +61,31 @@ impl<'a> FontProvider for SkrifaFontProvider<'a> {
 
         glyph
             .draw(
-                skrifa::outline::DrawSettings::unhinted(*size, *location),
+                skrifa::outline::DrawSettings::unhinted(
+                    skrifa::prelude::Size::unscaled(),
+                    skrifa::prelude::LocationRef::default(),
+                ),
                 collector,
             )
             .map_err(ReadGlyphOutlineError::Other)?;
 
-        Ok(())
+        Ok(Aabb::new(
+            bound.x_min,
+            bound.y_min,
+            bound.x_max,
+            bound.y_max,
+        ))
     }
 
-    fn length_per_em(&mut self, _id: Self::GlyphId, (size, location): &Self::DrawSettings) -> f32 {
+    fn length_per_em(&self, _id: Self::GlyphId, _: &Self::DrawSettings) -> f32 {
         use skrifa::MetadataProvider;
 
-        self.font.metrics(*size, *location).units_per_em as f32
+        self.font
+            .metrics(
+                skrifa::prelude::Size::unscaled(),
+                skrifa::prelude::LocationRef::default(),
+            )
+            .units_per_em as f32
     }
 }
 

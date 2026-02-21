@@ -1,3 +1,5 @@
+#![allow(dead_code)] //why does expect produce warning here? there are dead code
+
 //! Grid partition method for retrieving closest segment.
 
 use super::math_segment::{Aabb, Segment, orthogonality, unsigned_dist_point_to_segment_sqr};
@@ -265,7 +267,10 @@ pub(crate) fn grid_find_closest_seg(
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::math_segment::{Segment, bound_of_segments};
+    use crate::{
+        brute_force::brute_force_closest_seg,
+        math_segment::{Segment, bound_of_segments},
+    };
     use proptest::prelude::*;
 
     #[test]
@@ -434,26 +439,15 @@ Failure at:
                 best_seg.map(|seg| (seg, best_dist))
             };
 
-            let actual_closest_seg = {
-                let mut min_seg = None;
-                let mut min_dist = f32::INFINITY;
-                for (i, seg) in segments.iter().enumerate() {
-                    if !seg.color[col] {
-                        continue;
-                    }
-                    let d = unsigned_dist_point_to_segment_sqr(pos, seg.from, seg.to);
-                    if d < min_dist {
-                        min_dist = d;
-                        min_seg = Some((i, d));
-                    }
-                }
-                min_seg
-            };
+            let actual_closest_seg = brute_force_closest_seg(pos, &segments, col);
 
             let closest_seg_index = closest_seg.map(|x| x.0);
-            let actual_closest_seg_index = actual_closest_seg.map(|x| x.0);
+            let actual_closest_seg_index = actual_closest_seg.1;
             let closest_seg_dist = closest_seg.map(|x| x.1);
-            let actual_closest_seg_dist = actual_closest_seg.map(|x| x.1);
+            let actual_closest_seg_dist = actual_closest_seg
+                .1
+                .is_some()
+                .then_some(actual_closest_seg.0);
             assert_eq!(
                 closest_seg_dist, actual_closest_seg_dist,
                 "Actual closest edge is at {actual_closest_seg_index:?} (d = {actual_closest_seg_dist:?}), \

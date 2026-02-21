@@ -1,6 +1,6 @@
 //! Process incoming outline segments.
 
-use super::math_segment::{Aabb, Segment};
+use super::math_segment::Segment;
 use glam::{Vec2, vec2};
 
 /// State for processing glyph's outline segment.
@@ -18,15 +18,9 @@ pub struct SegmentCollector<'a> {
     current_subpath_edge_count: usize,
     current_pos: Vec2,
     start_seg_at_index: usize,
-    last_vector_end: Vec2,
+    last_vector_end: Option<Vec2>,
     color: [bool; 3],
     check_teardrop_state: CheckTeardropState,
-    bound: Option<Aabb>,
-}
-
-pub struct SegmentCollectionResult {
-    pub(crate) num_segments_collected: usize,
-    pub(crate) bound: Option<Aabb>,
 }
 
 #[derive(Clone, Copy)]
@@ -42,7 +36,7 @@ impl<'a> SegmentCollector<'a> {
     /// # Parameters
     /// - `store_segment_to`: the Vec to store the segments into. User of the API is responsible
     ///   for allocating the Vec as needed. This vec will be immediately cleared in this method.
-    pub fn new(store_segment_to: &'a mut Vec<Segment>, len_per_pixel: f32) -> Self {
+    pub(crate) fn new(store_segment_to: &'a mut Vec<Segment>, len_per_pixel: f32) -> Self {
         store_segment_to.clear();
         Self {
             segs: store_segment_to,
@@ -50,10 +44,9 @@ impl<'a> SegmentCollector<'a> {
             current_subpath_edge_count: 0,
             start_seg_at_index: 0,
             current_pos: Vec2::default(),
-            last_vector_end: Vec2::default(),
+            last_vector_end: None,
             color: [true, false, true],
             check_teardrop_state: CheckTeardropState::NotStarted,
-            bound: None,
             len_per_pixel,
         }
     }
@@ -62,6 +55,8 @@ impl<'a> SegmentCollector<'a> {
     pub fn move_to(&mut self, x: f32, y: f32) {
         self.current_subpath_start = vec2(x, y);
         self.check_teardrop_state = CheckTeardropState::NotStarted;
+        self.current_pos = vec2(x, y);
+        self.last_vector_end = None;
         self.current_subpath_edge_count = 0;
         self.start_seg_at_index = self.segs.len();
         self.color = [true, false, true];
@@ -76,7 +71,9 @@ impl<'a> SegmentCollector<'a> {
                 start_vector: vector,
             };
         }
-        if super::math_curve::is_corner(self.last_vector_end, vector) {
+        if let Some(last_vector_end) = self.last_vector_end
+            && super::math_curve::is_corner(last_vector_end, vector)
+        {
             cycle_color(&mut self.color);
             self.check_teardrop_state = CheckTeardropState::NotTeardrop;
         }
@@ -86,7 +83,7 @@ impl<'a> SegmentCollector<'a> {
             color: self.color,
         });
         self.current_pos = pos;
-        self.last_vector_end = vector;
+        self.last_vector_end = Some(vector);
         self.current_subpath_edge_count += 1;
     }
 
@@ -99,11 +96,13 @@ impl<'a> SegmentCollector<'a> {
 
         let vector_at_start = (p1 - p0).normalize();
         let vector_at_end = (p2 - p1).normalize();
-        if super::math_curve::is_corner(self.last_vector_end, vector_at_start) {
+        if let Some(last_vector_end) = self.last_vector_end
+            && super::math_curve::is_corner(last_vector_end, vector_at_start)
+        {
             cycle_color(&mut self.color);
             self.check_teardrop_state = CheckTeardropState::NotTeardrop;
         }
-        self.last_vector_end = vector_at_end;
+        self.last_vector_end = Some(vector_at_end);
 
         if let CheckTeardropState::NotStarted = self.check_teardrop_state {
             self.check_teardrop_state = CheckTeardropState::MightTeardrop {
@@ -153,11 +152,13 @@ impl<'a> SegmentCollector<'a> {
 
         let vector_at_start = (p1 - p0).normalize();
         let vector_at_end = (p3 - p2).normalize();
-        if super::math_curve::is_corner(self.last_vector_end, vector_at_start) {
+        if let Some(last_vector_end) = self.last_vector_end
+            && super::math_curve::is_corner(last_vector_end, vector_at_start)
+        {
             cycle_color(&mut self.color);
             self.check_teardrop_state = CheckTeardropState::NotTeardrop;
         }
-        self.last_vector_end = vector_at_end;
+        self.last_vector_end = Some(vector_at_end);
 
         if let CheckTeardropState::NotStarted = self.check_teardrop_state {
             self.check_teardrop_state = CheckTeardropState::MightTeardrop {
@@ -214,11 +215,11 @@ impl<'a> SegmentCollector<'a> {
         if !super::math_curve::are_very_close_points(self.current_pos, p) {
             self.line_to(p.x, p.y);
         }
-        self.last_vector_end = p - self.current_pos;
+        self.last_vector_end = Some(p - self.current_pos);
         self.current_pos = p;
 
         if let CheckTeardropState::MightTeardrop { start_vector } = self.check_teardrop_state {
-            if super::math_curve::is_corner(self.last_vector_end, start_vector) {
+            if super::math_curve::is_corner(p - self.current_pos, start_vector) {
                 cycle_color(&mut self.color);
                 let midindex = self.segs.len().midpoint(self.start_seg_at_index) / 2;
                 for seg in &mut self.segs[midindex..] {
@@ -228,17 +229,10 @@ impl<'a> SegmentCollector<'a> {
             }
         }
 
-        if self.current_subpath_edge_count == 0 {
+        if self.current_subpath_edge_count <= 1 {
             for seg in &mut self.segs[self.start_seg_at_index..] {
                 seg.color = [true, true, true];
             }
-        }
-    }
-
-    pub fn finish(self) -> SegmentCollectionResult {
-        SegmentCollectionResult {
-            bound: self.bound,
-            num_segments_collected: self.segs.len(),
         }
     }
 }

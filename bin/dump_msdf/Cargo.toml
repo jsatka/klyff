@@ -1,0 +1,12 @@
+[package]
+name = "dump_msdf"
+edition.workspace = true
+version.workspace = true
+description = "Debugging utilities for msdf generation."
+
+[dependencies]
+image.workspace = true
+swash.workspace = true
+skrifa.workspace = true
+xflags.workspace = true
+klyff_msdf = { path = "../../crates/klyff_msdf", features = [ "skrifa" ] }

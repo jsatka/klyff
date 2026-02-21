@@ -1,3 +1,5 @@
+#![allow(dead_code)] //why does expect produce warning here? there are dead code
+
 //! Math utilities for line segments.
 //!
 //! Based on chapter 2 of chlumsky's thesis.
@@ -5,7 +7,7 @@
 use super::math_curve::cross;
 use glam::{Vec2, vec2};
 
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Clone, Copy, PartialEq, Default)]
 pub(crate) struct Segment {
     pub(crate) from: Vec2,
     pub(crate) to: Vec2,
@@ -16,6 +18,26 @@ impl Segment {
     /// Coordinate of the center of this segment, along an axis.
     pub(crate) fn centroid_coord(&self, axis: Axis) -> f32 {
         (select(self.from, axis) + select(self.to, axis)) / 2.
+    }
+}
+
+impl std::fmt::Debug for Segment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        fn disp(c: [bool; 3]) -> String {
+            let x0 = if c[0] { 1 } else { 0 };
+            let x1 = if c[1] { 1 } else { 0 };
+            let x2 = if c[2] { 1 } else { 0 };
+            format!("{x0}{x1}{x2}")
+        }
+        write!(
+            f,
+            "Segment({},{} - {},{} - {})",
+            self.from.x.floor(),
+            self.from.y.floor(),
+            self.to.x.floor(),
+            self.to.y.floor(),
+            disp(self.color)
+        )
     }
 }
 
@@ -41,6 +63,12 @@ pub struct Aabb {
 }
 
 impl Aabb {
+    pub fn new(min_x: f32, min_y: f32, max_x: f32, max_y: f32) -> Self {
+        Self {
+            min: vec2(min_x, min_y),
+            max: vec2(max_x, max_y),
+        }
+    }
     /// Creates from a line segment.
     pub(crate) fn from_segment(seg: Segment) -> Self {
         Self {

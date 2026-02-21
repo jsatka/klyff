@@ -1,5 +1,7 @@
 //! MSDF calculation for a single position.
 
+use crate::math_segment::{orthogonality, unsigned_dist_point_to_segment_sqr};
+
 use super::{
     bvh::{BvhNode, bvh_find_closest_seg},
     grid::{Grid, grid_find_closest_seg},
@@ -24,8 +26,10 @@ use glam::Vec2;
 pub(crate) fn msdf_bvh(pos: Vec2, segs: &[Segment], nodes: &[BvhNode], em_size: f32) -> [u8; 3] {
     let (_, best_seg) = bvh_find_closest_seg(pos, segs, nodes);
     let mut result = [0.; 3];
+    let mut best_segs = [0; 3];
     for col in 0..3 {
         if let Some(seg) = best_seg[col] {
+            best_segs[col] = seg;
             let seg = &segs[seg];
             let pseudo_dist = pseudo_signed_dist_point_to_segment(pos, seg.from, seg.to);
             result[col] = pseudo_dist;
@@ -51,27 +55,45 @@ pub(crate) fn msdf_bvh(pos: Vec2, segs: &[Segment], nodes: &[BvhNode], em_size: 
 /// - Pseudo distance in R, G, B color channels, plus true distance in A color channel.
 pub(crate) fn mtsdf_bvh(pos: Vec2, segs: &[Segment], nodes: &[BvhNode], em_size: f32) -> [u8; 4] {
     let (_, best_seg) = bvh_find_closest_seg(pos, segs, nodes);
-    let mut result = [0.; 4];
-    result[3] = f32::INFINITY;
+    let mut result = [0.; 3];
+    let mut closest_segment = 0;
+    let mut closest_distance = f32::INFINITY;
+    let mut max_ortho = 0.;
+
     for col in 0..3 {
-        if let Some(seg) = best_seg[col] {
-            let seg = &segs[seg];
+        if let Some(seg_index) = best_seg[col] {
+            let seg = &segs[seg_index];
             let pseudo_dist = pseudo_signed_dist_point_to_segment(pos, seg.from, seg.to);
             result[col] = pseudo_dist;
-            let true_dist = signed_dist_point_to_segment(pos, seg.from, seg.to);
-            result[3] = result[3].min(true_dist);
+
+            let true_dist = unsigned_dist_point_to_segment_sqr(pos, seg.from, seg.to);
+            let true_ortho = orthogonality(pos, seg.from, seg.to);
+            let diff = true_dist - closest_distance;
+            let smaller = diff <= -1e-6;
+            let equal = diff.abs() < 1e-6;
+            if smaller || (equal && true_ortho > max_ortho) {
+                closest_distance = true_dist;
+                closest_segment = seg_index;
+                max_ortho = true_ortho
+            }
         }
     }
-    if !result[3].is_finite() {
-        result[3] = 0.;
+
+    if closest_distance.is_finite() {
+        closest_distance =
+            signed_dist_point_to_segment(pos, segs[closest_segment].from, segs[closest_segment].to);
+    } else {
+        closest_distance = 0.;
     }
 
-    [
+    let xd = [
         transform(result[0], em_size),
         transform(result[1], em_size),
         transform(result[2], em_size),
-        transform(result[3], em_size),
-    ]
+        transform(closest_distance, em_size),
+    ];
+
+    xd
 }
 
 /// Calculate MSDF (Multi-channel SDF) of a point.
@@ -84,6 +106,7 @@ pub(crate) fn mtsdf_bvh(pos: Vec2, segs: &[Segment], nodes: &[BvhNode], em_size:
 ///
 /// # Returns
 /// - Pseudo distance in R, G, B color channels.
+#[expect(dead_code)]
 pub(crate) fn msdf_grid(
     pos: Vec2,
     segs: &[Segment],
@@ -117,6 +140,7 @@ pub(crate) fn msdf_grid(
 ///
 /// # Returns
 /// - Pseudo distance in R, G, B color channels, plus true distance in A color channel.
+#[expect(dead_code)]
 pub(crate) fn mtsdf_grid(
     pos: Vec2,
     segs: &[Segment],
@@ -124,28 +148,128 @@ pub(crate) fn mtsdf_grid(
     aabb: &Aabb,
     em_size: f32,
 ) -> [u8; 4] {
-    let mut result = [0.; 4];
-    result[3] = f32::INFINITY;
+    let mut result = [0.; 3];
+    let mut closest_segment = 0;
+    let mut closest_distance = f32::INFINITY;
+    let mut max_ortho = 0.;
+
     for col in 0..3 {
         let (_, best_seg) = grid_find_closest_seg(pos, segs, grid, aabb, col);
-        if let Some(seg) = best_seg {
-            let seg = &segs[seg];
+        if let Some(seg_index) = best_seg {
+            let seg = &segs[seg_index];
+
             let pseudo_dist = pseudo_signed_dist_point_to_segment(pos, seg.from, seg.to);
             result[col] = pseudo_dist;
-            let true_dist = signed_dist_point_to_segment(pos, seg.from, seg.to);
-            result[3] = result[3].min(true_dist);
+
+            let true_dist = unsigned_dist_point_to_segment_sqr(pos, seg.from, seg.to);
+            let true_ortho = orthogonality(pos, seg.from, seg.to);
+            let diff = true_dist - closest_distance;
+            let smaller = diff <= -1e-6;
+            let equal = diff.abs() < 1e-6;
+            if smaller || (equal && true_ortho > max_ortho) {
+                closest_distance = true_dist;
+                closest_segment = seg_index;
+                max_ortho = true_ortho
+            }
         }
     }
-    if !result[3].is_finite() {
-        result[3] = 0.;
+
+    if closest_distance.is_finite() {
+        closest_distance =
+            signed_dist_point_to_segment(pos, segs[closest_segment].from, segs[closest_segment].to);
+    } else {
+        closest_distance = 0.;
     }
 
     [
         transform(result[0], em_size),
         transform(result[1], em_size),
         transform(result[2], em_size),
-        transform(result[3], em_size),
+        transform(closest_distance, em_size),
     ]
+}
+
+#[expect(dead_code)]
+pub(crate) fn msdf_brute_force(pos: Vec2, segs: &[Segment], em_size: f32) -> [u8; 3] {
+    let mut result = [0.; 3];
+    for col in 0..3 {
+        let (_, best_seg) = brute_force_closest_seg(pos, segs, col);
+        if let Some(seg) = best_seg {
+            let seg = &segs[seg];
+            let pseudo_dist = pseudo_signed_dist_point_to_segment(pos, seg.from, seg.to);
+            result[col] = pseudo_dist;
+        }
+    }
+
+    let xd = [
+        transform(result[0], em_size),
+        transform(result[1], em_size),
+        transform(result[2], em_size),
+    ];
+    xd
+}
+
+#[expect(dead_code)]
+pub(crate) fn mtsdf_brute_force(pos: Vec2, segs: &[Segment], em_size: f32) -> [u8; 4] {
+    let mut result = [0.; 3];
+    let mut closest_segment = 0;
+    let mut closest_distance = f32::INFINITY;
+    let mut max_ortho = 0.;
+
+    for col in 0..3 {
+        let (_, best_seg) = brute_force_closest_seg(pos, segs, col);
+        if let Some(seg_index) = best_seg {
+            let seg = &segs[seg_index];
+            let pseudo_dist = pseudo_signed_dist_point_to_segment(pos, seg.from, seg.to);
+            result[col] = pseudo_dist;
+
+            let true_dist = unsigned_dist_point_to_segment_sqr(pos, seg.from, seg.to);
+            let true_ortho = orthogonality(pos, seg.from, seg.to);
+            let diff = true_dist - closest_distance;
+            let smaller = diff <= -1e-6;
+            let equal = diff.abs() < 1e-6;
+            if smaller || (equal && true_ortho > max_ortho) {
+                closest_distance = true_dist;
+                closest_segment = seg_index;
+                max_ortho = true_ortho
+            }
+        }
+    }
+
+    if closest_distance.is_finite() {
+        closest_distance =
+            signed_dist_point_to_segment(pos, segs[closest_segment].from, segs[closest_segment].to);
+    } else {
+        closest_distance = 0.;
+    }
+
+    [
+        transform(result[0], em_size),
+        transform(result[1], em_size),
+        transform(result[2], em_size),
+        transform(closest_distance, em_size),
+    ]
+}
+
+fn brute_force_closest_seg(pos: Vec2, segs: &[Segment], col: usize) -> (f32, Option<usize>) {
+    let mut min_seg = None;
+    let mut min_dist = f32::INFINITY;
+    let mut max_ortho = f32::MIN;
+    for (i, seg) in segs.iter().enumerate() {
+        if !seg.color[col] {
+            continue;
+        }
+        let d = crate::math_segment::unsigned_dist_point_to_segment_sqr(pos, seg.from, seg.to);
+        let ortho = crate::math_segment::orthogonality(pos, seg.from, seg.to);
+        let less = d <= min_dist - 1e-6;
+        let equal = (d - min_dist).abs() < 1e-6;
+        if less || (equal && ortho > max_ortho) {
+            min_dist = d;
+            min_seg = Some(i);
+            max_ortho = ortho;
+        }
+    }
+    (min_dist, min_seg)
 }
 
 /// Correct collisions that cause visual artifacts (Chlumsky's paper, chapter 4.4.3).
@@ -209,11 +333,11 @@ pub(crate) fn collision_correct(colors: &mut [u8], width: usize, height: usize, 
     }
 }
 
-fn median(r: u8, g: u8, b: u8) -> u8 {
-    u8::max(r.min(g), r.max(b).min(b))
+pub fn median(r: u8, g: u8, b: u8) -> u8 {
+    u8::max(r.min(g), r.max(g).min(b))
 }
 
 #[inline]
 fn transform(dist: f32, em_size: f32) -> u8 {
-    ((dist / em_size + 0.5).clamp(0., 1.) * 255.) as u8
+    ((dist / (em_size * 0.25) + 0.5).clamp(0., 1.) * 255.) as u8
 }

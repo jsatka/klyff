@@ -106,6 +106,9 @@ fn partition_centroid(segs: &mut [Segment], axis: Axis) -> usize {
             i += 1;
         } else {
             segs.swap(i, j);
+            if j == 0 {
+                break;
+            }
             j -= 1;
         }
     }
@@ -260,7 +263,7 @@ pub(crate) fn bvh_find_closest_seg(
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::math_segment::Segment;
+    use crate::{brute_force::brute_force_closest_seg, math_segment::Segment};
     use proptest::prelude::*;
 
     proptest! {
@@ -341,31 +344,15 @@ mod test {
         for col in 0..3 {
             let closest_seg = best_seg[col].map(|seg| (seg, best_dist[col]));
 
-            let actual_closest_seg = {
-                let mut min_seg = None;
-                let mut min_dist = f32::INFINITY;
-                let mut max_ortho = f32::MIN;
-                for (i, seg) in segments.iter().enumerate() {
-                    if !seg.color[col] {
-                        continue;
-                    }
-                    let d = unsigned_dist_point_to_segment_sqr(pos, seg.from, seg.to);
-                    let ortho = orthogonality(pos, seg.from, seg.to);
-                    let less = d <= min_dist - 1e-6;
-                    let equal = (d - min_dist).abs() < 1e-6;
-                    if less || (equal && ortho > max_ortho) {
-                        min_dist = d;
-                        min_seg = Some((i, d));
-                        max_ortho = ortho;
-                    }
-                }
-                min_seg
-            };
+            let actual_closest_seg = brute_force_closest_seg(pos, &segments, col);
 
             let closest_seg_index = closest_seg.map(|x| x.0);
-            let actual_closest_seg_index = actual_closest_seg.map(|x| x.0);
+            let actual_closest_seg_index = actual_closest_seg.1;
             let closest_seg_dist = closest_seg.map(|x| x.1);
-            let actual_closest_seg_dist = actual_closest_seg.map(|x| x.1);
+            let actual_closest_seg_dist = actual_closest_seg
+                .1
+                .is_some()
+                .then_some(actual_closest_seg.0);
             assert_eq!(
                 closest_seg_dist, actual_closest_seg_dist,
                 "Actual closest edge is at {actual_closest_seg_index:?} (d = {actual_closest_seg_dist:?}), \
