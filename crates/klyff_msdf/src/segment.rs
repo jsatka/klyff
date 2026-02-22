@@ -1,6 +1,6 @@
 //! Process incoming outline segments.
 
-use super::math_segment::Segment;
+use crate::math_segment::{Segment, SegmentColor};
 use glam::{Vec2, vec2};
 
 /// State for processing glyph's outline segment.
@@ -19,7 +19,7 @@ pub struct SegmentCollector<'a> {
     current_pos: Vec2,
     start_seg_at_index: usize,
     last_vector_end: Option<Vec2>,
-    color: [bool; 3],
+    color: SegmentColor,
     check_teardrop_state: CheckTeardropState,
 }
 
@@ -45,7 +45,7 @@ impl<'a> SegmentCollector<'a> {
             start_seg_at_index: 0,
             current_pos: Vec2::default(),
             last_vector_end: None,
-            color: [true, false, true],
+            color: SegmentColor::BlueRed,
             check_teardrop_state: CheckTeardropState::NotStarted,
             len_per_pixel,
         }
@@ -59,7 +59,7 @@ impl<'a> SegmentCollector<'a> {
         self.last_vector_end = None;
         self.current_subpath_edge_count = 0;
         self.start_seg_at_index = self.segs.len();
-        self.color = [true, false, true];
+        self.color = SegmentColor::BlueRed;
     }
 
     /// Emit a line segment from the current point to (x, y).
@@ -81,6 +81,8 @@ impl<'a> SegmentCollector<'a> {
             from: self.current_pos,
             to: pos,
             color: self.color,
+            next: todo!(),
+            prev: todo!(),
         });
         self.current_pos = pos;
         self.last_vector_end = Some(vector);
@@ -117,6 +119,8 @@ impl<'a> SegmentCollector<'a> {
                 from: p0,
                 to: mid,
                 color: self.color,
+                next: todo!(),
+                prev: todo!(),
             });
             // This is definitely a corner
             cycle_color(&mut self.color);
@@ -124,6 +128,8 @@ impl<'a> SegmentCollector<'a> {
                 from: mid,
                 to: p2,
                 color: self.color,
+                next: todo!(),
+                prev: todo!(),
             });
         } else {
             super::math_curve::flatten_quad(
@@ -134,6 +140,8 @@ impl<'a> SegmentCollector<'a> {
                     from,
                     to,
                     color: self.color,
+                    next: todo!(),
+                    prev: todo!(),
                 },
             );
         }
@@ -176,6 +184,8 @@ impl<'a> SegmentCollector<'a> {
                     from,
                     to,
                     color: self.color,
+                    next: todo!(),
+                    prev: todo!(),
                 },
             );
             if super::math_curve::is_corner(vector_at_end, vector_at_start) {
@@ -190,6 +200,8 @@ impl<'a> SegmentCollector<'a> {
                     from,
                     to,
                     color: self.color,
+                    next: todo!(),
+                    prev: todo!(),
                 },
             );
         } else {
@@ -201,6 +213,8 @@ impl<'a> SegmentCollector<'a> {
                     from,
                     to,
                     color: self.color,
+                    next: todo!(),
+                    prev: todo!(),
                 },
             );
         }
@@ -231,21 +245,16 @@ impl<'a> SegmentCollector<'a> {
 
         if self.current_subpath_edge_count <= 1 {
             for seg in &mut self.segs[self.start_seg_at_index..] {
-                seg.color = [true, true, true];
+                seg.color = SegmentColor::White;
             }
         }
     }
 }
 
-#[cfg(test)]
-mod test {
-    // test that we're actually assigning the colors correctly
-}
-
 // Algorithm 6, Chlumsky's paper
-fn cycle_color(color: &mut [bool; 3]) {
+fn cycle_color(color: &mut SegmentColor) {
     *color = match color {
-        [true, true, false] => [false, true, true],
-        _ => [true, true, false],
+        SegmentColor::RedGreen => SegmentColor::GreenBlue,
+        _ => SegmentColor::RedGreen,
     }
 }

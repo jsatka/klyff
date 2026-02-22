@@ -7,17 +7,42 @@
 use super::math_curve::cross;
 use glam::{Vec2, vec2};
 
-#[derive(Clone, Copy, PartialEq, Default)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Segment {
     pub(crate) from: Vec2,
     pub(crate) to: Vec2,
-    pub(crate) color: [bool; 3],
+    pub(crate) color: SegmentColor,
+    pub(crate) next: Option<usize>,
+    pub(crate) prev: Option<usize>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum SegmentColor {
+    White,
+    RedGreen,
+    GreenBlue,
+    BlueRed,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum SegmentValidity {
+    Unknown,
+    Valid,
+    Invalid,
 }
 
 impl Segment {
     /// Coordinate of the center of this segment, along an axis.
     pub(crate) fn centroid_coord(&self, axis: Axis) -> f32 {
         (select(self.from, axis) + select(self.to, axis)) / 2.
+    }
+    pub(crate) fn has_color(&self, channel: usize) -> bool {
+        match self.color {
+            SegmentColor::White => true,
+            SegmentColor::RedGreen => channel != 2,
+            SegmentColor::GreenBlue => channel != 0,
+            SegmentColor::BlueRed => channel != 1,
+        }
     }
 }
 
@@ -31,12 +56,11 @@ impl std::fmt::Debug for Segment {
         }
         write!(
             f,
-            "Segment({},{} - {},{} - {})",
+            "Segment({},{} - {},{})",
             self.from.x.floor(),
             self.from.y.floor(),
             self.to.x.floor(),
             self.to.y.floor(),
-            disp(self.color)
         )
     }
 }
@@ -102,6 +126,10 @@ impl Aabb {
     /// Corner with minimum x and maximum y component.
     pub fn minx_maxy(&self) -> Vec2 {
         vec2(self.min.x, self.max.y)
+    }
+
+    pub(crate) fn overlap(&self, aabb: &Aabb) -> bool {
+        todo!()
     }
 }
 
@@ -231,12 +259,14 @@ impl Segment {
                 from: glam::vec2(x, y),
                 to: glam::vec2(x + dx, y + dy),
                 color: match disabled_color {
-                    0 => [true, true, true],
-                    1 => [false, true, true],
-                    2 => [true, false, true],
-                    3 => [true, true, false],
+                    0 => SegmentColor::White,
+                    1 => SegmentColor::RedGreen,
+                    2 => SegmentColor::GreenBlue,
+                    3 => SegmentColor::BlueRed,
                     _ => unreachable!(),
                 },
+                next: None,
+                prev: None,
             })
     }
 

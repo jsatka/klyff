@@ -1,11 +1,10 @@
-mod brute_force;
 mod bvh;
-mod grid;
 mod math_curve;
 mod math_segment;
 mod msdf;
 mod segment;
 mod skrifa;
+mod split_segments;
 
 pub use math_segment::Aabb;
 pub use msdf::median;
@@ -13,6 +12,7 @@ pub use segment::SegmentCollector;
 
 use bvh::BvhNode;
 use math_segment::Segment;
+use split_segments::Split;
 
 #[cfg(feature = "skrifa")]
 pub use skrifa::SkrifaFontProvider;
@@ -25,6 +25,8 @@ pub struct MsdfGenerator {
     cached_segment_vec: Vec<Segment>,
     cached_nodes: Vec<BvhNode>,
     cached_color: Vec<u8>,
+    cached_split: Vec<Split>,
+    cached_to_recolor: Vec<usize>,
 }
 
 impl MsdfGenerator {
@@ -34,6 +36,8 @@ impl MsdfGenerator {
             cached_segment_vec: vec![],
             cached_nodes: vec![],
             cached_color: vec![],
+            cached_split: vec![],
+            cached_to_recolor: vec![],
         }
     }
 
@@ -80,6 +84,12 @@ impl MsdfGenerator {
         self.cached_nodes.clear();
         self.cached_nodes.reserve(self.cached_segment_vec.len() * 2);
         bvh::build_bvh(&mut self.cached_segment_vec, &mut self.cached_nodes);
+        split_segments::remove_intersecting_shapes(
+            &mut self.cached_segment_vec,
+            &mut self.cached_nodes,
+            &mut self.cached_split,
+            &mut self.cached_to_recolor,
+        );
 
         let rect_size_x = rect.max_x - rect.min_x;
         let rect_size_y = rect.max_y - rect.min_y;
@@ -148,6 +158,12 @@ impl MsdfGenerator {
         self.cached_nodes.clear();
         self.cached_nodes.reserve(self.cached_segment_vec.len() * 2);
         bvh::build_bvh(&mut self.cached_segment_vec, &mut self.cached_nodes);
+        split_segments::remove_intersecting_shapes(
+            &mut self.cached_segment_vec,
+            &mut self.cached_nodes,
+            &mut self.cached_split,
+            &mut self.cached_to_recolor,
+        );
 
         let bound_size = bound.max - bound.min;
         let rect = {

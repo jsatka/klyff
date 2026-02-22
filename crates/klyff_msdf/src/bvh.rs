@@ -105,6 +105,18 @@ fn partition_centroid(segs: &mut [Segment], axis: Axis) -> usize {
         if segs[i].centroid_coord(axis) < centroid {
             i += 1;
         } else {
+            if let Some(next) = segs[i].next {
+                segs[next].prev = Some(j);
+            }
+            if let Some(next) = segs[j].next {
+                segs[next].prev = Some(i);
+            }
+            if let Some(prev) = segs[i].prev {
+                segs[prev].next = Some(j);
+            }
+            if let Some(prev) = segs[j].prev {
+                segs[prev].next = Some(i);
+            }
             segs.swap(i, j);
             if j == 0 {
                 break;
@@ -116,10 +128,39 @@ fn partition_centroid(segs: &mut [Segment], axis: Axis) -> usize {
     // Handle degenerate split
     if i == 0 || i == segs.len() {
         let mid = segs.len() / 2;
-        // Notice, despite the name "select", this actually also partitions the slice.
-        segs.select_nth_unstable_by(mid, |x, y| {
-            x.centroid_coord(axis).total_cmp(&y.centroid_coord(axis))
-        });
+        let middle_coord = if segs.len() % 2 == 0 {
+            segs[mid - 1]
+                .centroid_coord(axis)
+                .midpoint(segs[mid].centroid_coord(axis))
+        } else {
+            segs[mid].centroid_coord(axis)
+        };
+
+        let mut i = 0;
+        let mut j = segs.len() - 1;
+        while i <= j {
+            if segs[i].centroid_coord(axis) < middle_coord {
+                i += 1;
+            } else {
+                if let Some(next) = segs[i].next {
+                    segs[next].prev = Some(j);
+                }
+                if let Some(next) = segs[j].next {
+                    segs[next].prev = Some(i);
+                }
+                if let Some(prev) = segs[i].prev {
+                    segs[prev].next = Some(j);
+                }
+                if let Some(prev) = segs[j].prev {
+                    segs[prev].next = Some(i);
+                }
+                segs.swap(i, j);
+                if j == 0 {
+                    break;
+                }
+                j -= 1;
+            }
+        }
         mid
     } else {
         i
@@ -164,6 +205,10 @@ struct MsdfState<'a> {
     short_circuited: [bool; 3],
 }
 
+// TODO modification:
+// Add a blocked segs vec to msdf state -> Do not consider these edges
+// After finding closest edge, if it violates winding rule, then discard, mark it as blocked, then
+// try again.
 fn visit(
     s: &mut MsdfState<'_>,
     node_index: usize,
@@ -208,7 +253,7 @@ fn visit(
                 let dist = unsigned_dist_point_to_segment_sqr(s.pos, seg.from, seg.to);
                 let ortho = orthogonality(s.pos, seg.from, seg.to);
                 for col in 0..3 {
-                    if seg.color[col] {
+                    if seg.has_color(col) {
                         if dist == 0. {
                             s.best_dist[col] = dist;
                             s.best_seg[col] = *from_index + offset;
@@ -263,7 +308,7 @@ pub(crate) fn bvh_find_closest_seg(
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::{brute_force::brute_force_closest_seg, math_segment::Segment};
+    use crate::math_segment::Segment;
     use proptest::prelude::*;
 
     proptest! {
@@ -344,7 +389,29 @@ mod test {
         for col in 0..3 {
             let closest_seg = best_seg[col].map(|seg| (seg, best_dist[col]));
 
-            let actual_closest_seg = brute_force_closest_seg(pos, &segments, col);
+            let actual_closest_seg = {
+                let segs: &[Segment] = &segments;
+                let mut min_seg = None;
+                let mut min_dist = f32::INFINITY;
+                let mut max_ortho = f32::MIN;
+                for (i, seg) in segs.iter().enumerate() {
+                    if !seg.has_color(col) {
+                        continue;
+                    }
+                    let d = crate::math_segment::unsigned_dist_point_to_segment_sqr(
+                        pos, seg.from, seg.to,
+                    );
+                    let ortho = crate::math_segment::orthogonality(pos, seg.from, seg.to);
+                    let less = d <= min_dist - 1e-6;
+                    let equal = (d - min_dist).abs() < 1e-6;
+                    if less || (equal && ortho > max_ortho) {
+                        min_dist = d;
+                        min_seg = Some(i);
+                        max_ortho = ortho;
+                    }
+                }
+                (min_dist, min_seg)
+            };
 
             let closest_seg_index = closest_seg.map(|x| x.0);
             let actual_closest_seg_index = actual_closest_seg.1;
