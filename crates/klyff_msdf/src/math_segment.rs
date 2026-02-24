@@ -12,8 +12,7 @@ pub(crate) struct Segment {
     pub(crate) from: Vec2,
     pub(crate) to: Vec2,
     pub(crate) color: SegmentColor,
-    pub(crate) next: Option<usize>,
-    pub(crate) prev: Option<usize>,
+    pub(crate) prev_angle: Option<i16>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -44,24 +43,34 @@ impl Segment {
             SegmentColor::BlueRed => channel != 1,
         }
     }
+
+    pub(crate) fn angle(&self) -> i16 {
+        angle_of_segment(self.to - self.from)
+    }
+}
+
+pub(crate) fn angle_of_segment(dir: Vec2) -> i16 {
+    let atan = f32::atan2(dir.y, dir.x);
+    (atan / std::f32::consts::PI * (i16::MAX as f32)) as i16
 }
 
 impl std::fmt::Debug for Segment {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        fn disp(c: [bool; 3]) -> String {
-            let x0 = if c[0] { 1 } else { 0 };
-            let x1 = if c[1] { 1 } else { 0 };
-            let x2 = if c[2] { 1 } else { 0 };
-            format!("{x0}{x1}{x2}")
-        }
         write!(
             f,
-            "Segment({},{} - {},{})",
-            self.from.x.floor(),
-            self.from.y.floor(),
-            self.to.x.floor(),
-            self.to.y.floor(),
+            "Segment({:.2},{:.2} : {:.2},{:.2} : {:?}) ",
+            self.from.x, self.from.y, self.to.x, self.to.y, self.color,
         )
+    }
+}
+impl std::fmt::Debug for SegmentColor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SegmentColor::White => write!(f, "rgb"),
+            SegmentColor::RedGreen => write!(f, "rg."),
+            SegmentColor::GreenBlue => write!(f, ".gb"),
+            SegmentColor::BlueRed => write!(f, "r.b"),
+        }
     }
 }
 
@@ -128,8 +137,12 @@ impl Aabb {
         vec2(self.min.x, self.max.y)
     }
 
-    pub(crate) fn overlap(&self, aabb: &Aabb) -> bool {
-        todo!()
+    pub(crate) fn overlap(&self, other: &Aabb) -> bool {
+        fn intersect(afrom: f32, ato: f32, bfrom: f32, bto: f32) -> bool {
+            ato >= bfrom && afrom <= bto
+        }
+        intersect(self.min.x, self.max.x, other.min.x, other.max.x)
+            && intersect(self.min.y, self.max.y, other.min.y, other.max.y)
     }
 }
 
@@ -245,34 +258,104 @@ pub(crate) fn bound_of_segments(segs: &[Segment]) -> Aabb {
 use proptest::prelude::*;
 #[cfg(test)]
 impl Segment {
-    pub(crate) fn arbitrary() -> impl Strategy<Value = Segment> {
+    pub(crate) fn arbitrary_poly(
+        reverse_probability: f64,
+        edge_count_range: std::ops::Range<usize>,
+    ) -> impl Strategy<Value = Vec<Self>> {
         let coord_range = -100.0..=100.0f32;
-        let length_range = -10.0..=10.0f32;
+        let radius_range = 10.0..=200.0f32;
         (
+            proptest::bool::weighted(reverse_probability),
             coord_range.clone(),
             coord_range,
-            length_range.clone(),
-            length_range,
-            0usize..3usize,
+            0.0f32..=1.0,
+            0.0f32..=1.0,
+            radius_range,
+            edge_count_range,
         )
-            .prop_map(|(x, y, dx, dy, disabled_color)| Segment {
-                from: glam::vec2(x, y),
-                to: glam::vec2(x + dx, y + dy),
-                color: match disabled_color {
-                    0 => SegmentColor::White,
-                    1 => SegmentColor::RedGreen,
-                    2 => SegmentColor::GreenBlue,
-                    3 => SegmentColor::BlueRed,
-                    _ => unreachable!(),
+            .prop_flat_map(
+                |(reverse, center_x, center_y, irregularity, spikiness, radius, edge_count)| {
+                    let irregularity = irregularity.clamp(0.2, 0.8) * 2. * std::f32::consts::PI
+                        / (edge_count as f32);
+                    let spikiness = radius * spikiness.clamp(0.2, 0.8);
+                    let angle_step = 2. * std::f32::consts::PI / (edge_count as f32);
+                    proptest::collection::vec(
+                        (
+                            -irregularity..=irregularity,
+                            radius - spikiness..=radius + spikiness,
+                        ),
+                        edge_count..=edge_count,
+                    )
+                    .prop_map(move |offsets| {
+                        offsets
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, (angle_offset, radius_offset))| {
+                                let r = radius + radius_offset;
+                                let a = if reverse {
+                                    (angle_step * i as f32) + angle_offset
+                                } else {
+                                    (-angle_step * i as f32) + angle_offset
+                                };
+                                vec2(center_x + r * f32::cos(a), center_y + r * f32::sin(a))
+                            })
+                            .collect::<Vec<_>>()
+                    })
                 },
-                next: None,
-                prev: None,
+            )
+            .prop_map(|verts| {
+                use crate::{math_curve::is_corner, segment::cycle_color};
+
+                let mut segs: Vec<Segment> = vec![];
+                let wrap = [*verts.last().unwrap(), *verts.first().unwrap()];
+                let mut c = SegmentColor::BlueRed;
+                let mut angle = Segment {
+                    from: wrap[0],
+                    to: wrap[1],
+                    color: c,
+                    prev_angle: None,
+                }
+                .angle();
+                for seg in verts.windows(2).chain(std::iter::once(wrap.as_slice())) {
+                    let from = seg[0];
+                    let to = seg[1];
+
+                    let prev_angle = if let Some(last) = segs.last()
+                        && is_corner(last.to - last.from, to - from)
+                    {
+                        cycle_color(&mut c);
+                        None
+                    } else {
+                        Some(angle)
+                    };
+                    let seg = Segment {
+                        from,
+                        to,
+                        color: c,
+                        prev_angle,
+                    };
+                    segs.push(seg);
+                    angle = seg.angle();
+                }
+                segs
             })
     }
 
-    pub(crate) fn arbitrary_vec(
-        size_range: std::ops::Range<usize>,
-    ) -> impl Strategy<Value = Vec<Self>> {
-        proptest::collection::vec(Self::arbitrary(), size_range)
+    pub(crate) fn arbitrary_poly_multi(
+        reverse_probability: f64,
+        shape_count_range: std::ops::Range<usize>,
+        edge_count_range: std::ops::Range<usize>,
+    ) -> impl Strategy<Value = Vec<Segment>> {
+        proptest::collection::vec(
+            Segment::arbitrary_poly(reverse_probability, edge_count_range),
+            shape_count_range,
+        )
+        .prop_map(|polys| {
+            let mut combined = vec![];
+            for mut poly in polys {
+                combined.append(&mut poly);
+            }
+            combined
+        })
     }
 }

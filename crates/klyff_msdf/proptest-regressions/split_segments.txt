@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc f7074e1b9f313dce224b62bd620d1e84aea0133d9b355d344a5969e4d526790d # shrinks to segments = [Segment(18,0 : -10,-16 : r.b : prev=2 : next=1) , Segment(-10,-16 : -9,15 : rg. : prev=0 : next=2) , Segment(-9,15 : 18,0 : .gb : prev=1 : next=0) ]
+cc dd9a1ef87e4f2570935e0128fe6cd26f9e4350a3614da6871aa27d3d6d35cfae # shrinks to segments = [Segment(18.00,0.00 : -9.00,-15.59 : r.b) , Segment(-9.00,-15.59 : -9.00,15.59 : rg.) , Segment(-9.00,15.59 : 18.00,0.00 : .gb) , Segment(71.79,64.54 : -37.48,-21.97 : r.b) , Segment(-37.48,-21.97 : -37.48,107.87 : rg.) , Segment(-37.48,107.87 : 71.79,64.54 : .gb) , Segment(239.44,0.00 : -119.72,-207.36 : r.b) , Segment(-119.72,-207.36 : -119.72,207.36 : rg.) , Segment(-119.72,207.36 : 239.44,0.00 : .gb) ]

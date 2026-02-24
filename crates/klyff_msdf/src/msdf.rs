@@ -101,7 +101,7 @@ pub(crate) fn mtsdf_bvh(pos: Vec2, segs: &[Segment], nodes: &[BvhNode], em_size:
 /// - `height`: height of the buffer.
 /// - `stride`: number of bytes of one color. 3 for msdf and 4 for mtsdf.
 pub(crate) fn collision_correct(colors: &mut [u8], width: usize, height: usize, stride: usize) {
-    const SHARP_JUMP_THRESHOLD: u8 = 96;
+    const SHARP_JUMP_THRESHOLD: u8 = 64;
     fn sharp_jump(a: u8, b: u8) -> u8 {
         let min = a.min(b);
         let max = a.max(b);

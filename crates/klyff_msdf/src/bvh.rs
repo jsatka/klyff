@@ -39,7 +39,7 @@ pub(crate) fn build_bvh(segs: &mut [Segment], nodes: &mut Vec<BvhNode>) {
     fn bvh_node(
         nodes: &mut Vec<BvhNode>,
         segs: &mut [Segment],
-        seg_index_from: usize,
+        index_range: (usize, usize),
         depth: usize,
     ) {
         // segs can not be empty because we never split below MAX_LEAF_SIZE number of elements
@@ -48,11 +48,11 @@ pub(crate) fn build_bvh(segs: &mut [Segment], nodes: &mut Vec<BvhNode>) {
         nodes.push(BvhNode {
             aabb,
             content: BvhNodeContent::Leaf {
-                from_index: seg_index_from,
-                to_index: seg_index_from + segs.len(),
+                from_index: index_range.0,
+                to_index: index_range.1,
             },
         });
-        if segs.len() <= MAX_LEAF_SIZE || depth >= MAX_DEPTH {
+        if index_range.1.saturating_sub(index_range.0) <= MAX_LEAF_SIZE || depth >= MAX_DEPTH {
             return;
         }
 
@@ -63,21 +63,16 @@ pub(crate) fn build_bvh(segs: &mut [Segment], nodes: &mut Vec<BvhNode>) {
         };
         // Segs must have more than MAX_LEAF_SIZE number of segments,
         // which satisfies partition_centroid's requirement.
-        let split_at = partition_centroid(segs, axis);
-        bvh_node(nodes, &mut segs[..split_at], seg_index_from, depth + 1);
+        let split_at = partition_centroid(segs, index_range, axis);
+        bvh_node(nodes, segs, (index_range.0, split_at), depth + 1);
         nodes[self_index].content = BvhNodeContent::Child {
             right_index: nodes.len(),
         };
-        bvh_node(
-            nodes,
-            &mut segs[split_at..],
-            seg_index_from + split_at,
-            depth + 1,
-        );
+        bvh_node(nodes, segs, (split_at, index_range.1), depth + 1);
     }
 
     nodes.clear();
-    bvh_node(nodes, segs, 0, 0);
+    bvh_node(nodes, segs, (0, segs.len()), 0);
 }
 
 /// Given a slice of segments, find the centroid and partition the slice, where the left
@@ -94,29 +89,17 @@ pub(crate) fn build_bvh(segs: &mut [Segment], nodes: &mut Vec<BvhNode>) {
 ///
 /// # Returns
 /// The partition index p, where [0..p) is the left partition, and [p..) is the right partition.
-fn partition_centroid(segs: &mut [Segment], axis: Axis) -> usize {
+fn partition_centroid(segs: &mut [Segment], index_range: (usize, usize), axis: Axis) -> usize {
     assert!(segs.len() >= 2);
 
     let centroid = segs.iter().map(|x| x.centroid_coord(axis)).sum::<f32>() / (segs.len() as f32);
 
-    let mut i = 0;
-    let mut j = segs.len() - 1;
+    let mut i = index_range.0;
+    let mut j = index_range.1 - 1;
     while i <= j {
         if segs[i].centroid_coord(axis) < centroid {
             i += 1;
         } else {
-            if let Some(next) = segs[i].next {
-                segs[next].prev = Some(j);
-            }
-            if let Some(next) = segs[j].next {
-                segs[next].prev = Some(i);
-            }
-            if let Some(prev) = segs[i].prev {
-                segs[prev].next = Some(j);
-            }
-            if let Some(prev) = segs[j].prev {
-                segs[prev].next = Some(i);
-            }
             segs.swap(i, j);
             if j == 0 {
                 break;
@@ -126,9 +109,9 @@ fn partition_centroid(segs: &mut [Segment], axis: Axis) -> usize {
     }
 
     // Handle degenerate split
-    if i == 0 || i == segs.len() {
-        let mid = segs.len() / 2;
-        let middle_coord = if segs.len() % 2 == 0 {
+    if i == index_range.0 || i == index_range.1 {
+        let mid = index_range.0.midpoint(index_range.1);
+        let middle_coord = if (index_range.1.saturating_sub(index_range.0)) % 2 == 0 {
             segs[mid - 1]
                 .centroid_coord(axis)
                 .midpoint(segs[mid].centroid_coord(axis))
@@ -136,24 +119,12 @@ fn partition_centroid(segs: &mut [Segment], axis: Axis) -> usize {
             segs[mid].centroid_coord(axis)
         };
 
-        let mut i = 0;
-        let mut j = segs.len() - 1;
+        let mut i = index_range.0;
+        let mut j = index_range.1 - 1;
         while i <= j {
             if segs[i].centroid_coord(axis) < middle_coord {
                 i += 1;
             } else {
-                if let Some(next) = segs[i].next {
-                    segs[next].prev = Some(j);
-                }
-                if let Some(next) = segs[j].next {
-                    segs[next].prev = Some(i);
-                }
-                if let Some(prev) = segs[i].prev {
-                    segs[prev].next = Some(j);
-                }
-                if let Some(prev) = segs[j].prev {
-                    segs[prev].next = Some(i);
-                }
                 segs.swap(i, j);
                 if j == 0 {
                     break;
@@ -205,10 +176,6 @@ struct MsdfState<'a> {
     short_circuited: [bool; 3],
 }
 
-// TODO modification:
-// Add a blocked segs vec to msdf state -> Do not consider these edges
-// After finding closest edge, if it violates winding rule, then discard, mark it as blocked, then
-// try again.
 fn visit(
     s: &mut MsdfState<'_>,
     node_index: usize,
@@ -313,15 +280,8 @@ mod test {
 
     proptest! {
         #[test]
-        fn bvh_forms_hierarchy(segments in Segment::arbitrary_vec(1..512)) {
+        fn bvh_forms_hierarchy(segments in Segment::arbitrary_poly_multi(0.2, 1..30, 3..30)) {
             test_bvh_forms_hierarchy(segments)
-        }
-    }
-
-    proptest! {
-        #[test]
-        fn bvh_single_element(segment in Segment::arbitrary()) {
-            test_bvh_forms_hierarchy(vec![segment])
         }
     }
 
@@ -376,7 +336,7 @@ mod test {
 
     proptest! {
         #[test]
-        fn find_nearest_segment(segments in Segment::arbitrary_vec(64..256), pos in arb_positions()) {
+        fn find_nearest_segment(segments in Segment::arbitrary_poly_multi(0.2, 1..30, 3..30), pos in arb_positions()) {
             test_find_nearest_segment(segments, pos)
         }
     }

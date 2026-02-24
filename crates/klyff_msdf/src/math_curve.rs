@@ -8,7 +8,7 @@ use glam::Vec2;
 // Sin 175deg
 const CORNER_THRESHOLD: f32 = 0.0871557;
 pub fn is_corner(v1: Vec2, v2: Vec2) -> bool {
-    v1.dot(v2) <= 0. || cross(v1.normalize(), v2.normalize()) > CORNER_THRESHOLD
+    v1.dot(v2) <= 0. || cross(v1.normalize(), v2.normalize()).abs() > CORNER_THRESHOLD
 }
 
 pub fn are_very_close_points(a: Vec2, b: Vec2) -> bool {
@@ -16,48 +16,38 @@ pub fn are_very_close_points(a: Vec2, b: Vec2) -> bool {
 }
 
 /// Flattening a quadratic bezier by recursively subdividing with de casteljau.
-pub fn flatten_quad<T>(
-    p: [Vec2; 3],
-    pixel_len: f32,
-    segs: &mut Vec<T>,
-    to_seg: &impl Fn(Vec2, Vec2) -> T,
-) {
+pub fn flatten_quad(p: [Vec2; 3], pixel_len: f32, to_seg: &mut impl FnMut(Vec2, Vec2)) {
     let [p0, p1, p2] = p;
     let p01 = p0.midpoint(p1);
     let p12 = p1.midpoint(p2);
     let mid = p01.midpoint(p12);
     if !flat_enough_quad(p0, p01, mid, pixel_len) {
-        flatten_quad([p0, p01, mid], pixel_len, segs, to_seg);
+        flatten_quad([p0, p01, mid], pixel_len, to_seg);
     } else {
-        segs.push(to_seg(p0, mid));
+        to_seg(p0, mid);
     }
     if !flat_enough_quad(mid, p12, p2, pixel_len) {
-        flatten_quad([mid, p12, p2], pixel_len, segs, to_seg);
+        flatten_quad([mid, p12, p2], pixel_len, to_seg);
     } else {
-        segs.push(to_seg(mid, p2));
+        to_seg(mid, p2);
     }
 }
 
 /// Flattening a cubic bezier by recursively subdividing with de casteljau.
-pub fn flatten_cube<T>(
-    p: [Vec2; 4],
-    pixel_len: f32,
-    segs: &mut Vec<T>,
-    to_seg: &impl Fn(Vec2, Vec2) -> T,
-) {
+pub fn flatten_cube(p: [Vec2; 4], pixel_len: f32, to_seg: &mut impl FnMut(Vec2, Vec2)) {
     let [p0, p1, p2, p3] = p;
     let (p01, p012, mid, p123, p23) = split_cube(p0, p1, p2, p3);
 
     if !flat_enough_cube(p0, p01, p012, mid, pixel_len) {
-        flatten_cube([p0, p01, p012, mid], pixel_len, segs, to_seg);
+        flatten_cube([p0, p01, p012, mid], pixel_len, to_seg);
     } else {
-        segs.push(to_seg(p0, mid));
+        to_seg(p0, mid);
     }
 
     if !flat_enough_cube(mid, p123, p23, p3, pixel_len) {
-        flatten_cube([mid, p123, p23, p3], pixel_len, segs, to_seg);
+        flatten_cube([mid, p123, p23, p3], pixel_len, to_seg);
     } else {
-        segs.push(to_seg(mid, p3));
+        to_seg(mid, p3);
     }
 }
 

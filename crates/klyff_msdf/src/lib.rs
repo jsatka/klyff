@@ -12,10 +12,11 @@ pub use segment::SegmentCollector;
 
 use bvh::BvhNode;
 use math_segment::Segment;
-use split_segments::Split;
 
 #[cfg(feature = "skrifa")]
 pub use skrifa::SkrifaFontProvider;
+
+use crate::split_segments::IntersectRemoveState;
 
 /// MSDF texture generator.
 ///
@@ -25,8 +26,7 @@ pub struct MsdfGenerator {
     cached_segment_vec: Vec<Segment>,
     cached_nodes: Vec<BvhNode>,
     cached_color: Vec<u8>,
-    cached_split: Vec<Split>,
-    cached_to_recolor: Vec<usize>,
+    intersect_remove_state: IntersectRemoveState,
 }
 
 impl MsdfGenerator {
@@ -36,8 +36,7 @@ impl MsdfGenerator {
             cached_segment_vec: vec![],
             cached_nodes: vec![],
             cached_color: vec![],
-            cached_split: vec![],
-            cached_to_recolor: vec![],
+            intersect_remove_state: Default::default(),
         }
     }
 
@@ -87,8 +86,7 @@ impl MsdfGenerator {
         split_segments::remove_intersecting_shapes(
             &mut self.cached_segment_vec,
             &mut self.cached_nodes,
-            &mut self.cached_split,
-            &mut self.cached_to_recolor,
+            &mut self.intersect_remove_state,
         );
 
         let rect_size_x = rect.max_x - rect.min_x;
@@ -161,8 +159,7 @@ impl MsdfGenerator {
         split_segments::remove_intersecting_shapes(
             &mut self.cached_segment_vec,
             &mut self.cached_nodes,
-            &mut self.cached_split,
-            &mut self.cached_to_recolor,
+            &mut self.intersect_remove_state,
         );
 
         let bound_size = bound.max - bound.min;

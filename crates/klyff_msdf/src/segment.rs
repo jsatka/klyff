@@ -1,6 +1,6 @@
 //! Process incoming outline segments.
 
-use crate::math_segment::{Segment, SegmentColor};
+use crate::math_segment::{Segment, SegmentColor, angle_of_segment};
 use glam::{Vec2, vec2};
 
 /// State for processing glyph's outline segment.
@@ -15,9 +15,8 @@ pub struct SegmentCollector<'a> {
     len_per_pixel: f32,
     segs: &'a mut Vec<Segment>,
     current_subpath_start: Vec2,
-    current_subpath_edge_count: usize,
     current_pos: Vec2,
-    start_seg_at_index: usize,
+    current_subpath_start_at: usize,
     last_vector_end: Option<Vec2>,
     color: SegmentColor,
     check_teardrop_state: CheckTeardropState,
@@ -41,8 +40,7 @@ impl<'a> SegmentCollector<'a> {
         Self {
             segs: store_segment_to,
             current_subpath_start: Vec2::default(),
-            current_subpath_edge_count: 0,
-            start_seg_at_index: 0,
+            current_subpath_start_at: 0,
             current_pos: Vec2::default(),
             last_vector_end: None,
             color: SegmentColor::BlueRed,
@@ -57,8 +55,7 @@ impl<'a> SegmentCollector<'a> {
         self.check_teardrop_state = CheckTeardropState::NotStarted;
         self.current_pos = vec2(x, y);
         self.last_vector_end = None;
-        self.current_subpath_edge_count = 0;
-        self.start_seg_at_index = self.segs.len();
+        self.current_subpath_start_at = self.segs.len();
         self.color = SegmentColor::BlueRed;
     }
 
@@ -71,22 +68,25 @@ impl<'a> SegmentCollector<'a> {
                 start_vector: vector,
             };
         }
-        if let Some(last_vector_end) = self.last_vector_end
-            && super::math_curve::is_corner(last_vector_end, vector)
-        {
-            cycle_color(&mut self.color);
-            self.check_teardrop_state = CheckTeardropState::NotTeardrop;
-        }
+        let prev_angle = if let Some(last_vector_end) = self.last_vector_end {
+            if super::math_curve::is_corner(last_vector_end, vector) {
+                cycle_color(&mut self.color);
+                self.check_teardrop_state = CheckTeardropState::NotTeardrop;
+                None
+            } else {
+                Some(angle_of_segment(last_vector_end))
+            }
+        } else {
+            None
+        };
         self.segs.push(Segment {
             from: self.current_pos,
             to: pos,
             color: self.color,
-            next: todo!(),
-            prev: todo!(),
+            prev_angle,
         });
         self.current_pos = pos;
         self.last_vector_end = Some(vector);
-        self.current_subpath_edge_count += 1;
     }
 
     /// Emit a quadratic bezier segment from the current point with a control
@@ -98,12 +98,17 @@ impl<'a> SegmentCollector<'a> {
 
         let vector_at_start = (p1 - p0).normalize();
         let vector_at_end = (p2 - p1).normalize();
-        if let Some(last_vector_end) = self.last_vector_end
-            && super::math_curve::is_corner(last_vector_end, vector_at_start)
-        {
-            cycle_color(&mut self.color);
-            self.check_teardrop_state = CheckTeardropState::NotTeardrop;
-        }
+        let mut prev_angle = if let Some(last_vector_end) = self.last_vector_end {
+            if super::math_curve::is_corner(last_vector_end, vector_at_start) {
+                cycle_color(&mut self.color);
+                self.check_teardrop_state = CheckTeardropState::NotTeardrop;
+                None
+            } else {
+                Some(angle_of_segment(last_vector_end))
+            }
+        } else {
+            None
+        };
         self.last_vector_end = Some(vector_at_end);
 
         if let CheckTeardropState::NotStarted = self.check_teardrop_state {
@@ -119,8 +124,7 @@ impl<'a> SegmentCollector<'a> {
                 from: p0,
                 to: mid,
                 color: self.color,
-                next: todo!(),
-                prev: todo!(),
+                prev_angle,
             });
             // This is definitely a corner
             cycle_color(&mut self.color);
@@ -128,26 +132,25 @@ impl<'a> SegmentCollector<'a> {
                 from: mid,
                 to: p2,
                 color: self.color,
-                next: todo!(),
-                prev: todo!(),
+                prev_angle: None,
             });
         } else {
             super::math_curve::flatten_quad(
                 [p0, p1, p2],
                 self.len_per_pixel,
-                &mut self.segs,
-                &|from: Vec2, to: Vec2| Segment {
-                    from,
-                    to,
-                    color: self.color,
-                    next: todo!(),
-                    prev: todo!(),
+                &mut |from: Vec2, to: Vec2| {
+                    self.segs.push(Segment {
+                        from,
+                        to,
+                        color: self.color,
+                        prev_angle,
+                    });
+                    prev_angle = Some(angle_of_segment(to - from));
                 },
             );
         }
 
         self.current_pos = p2;
-        self.current_subpath_edge_count += 1;
     }
 
     /// Emit a cubic bezier segment from the current point with control
@@ -160,12 +163,17 @@ impl<'a> SegmentCollector<'a> {
 
         let vector_at_start = (p1 - p0).normalize();
         let vector_at_end = (p3 - p2).normalize();
-        if let Some(last_vector_end) = self.last_vector_end
-            && super::math_curve::is_corner(last_vector_end, vector_at_start)
-        {
-            cycle_color(&mut self.color);
-            self.check_teardrop_state = CheckTeardropState::NotTeardrop;
-        }
+        let mut prev_angle = if let Some(last_vector_end) = self.last_vector_end {
+            if super::math_curve::is_corner(last_vector_end, vector_at_start) {
+                cycle_color(&mut self.color);
+                self.check_teardrop_state = CheckTeardropState::NotTeardrop;
+                None
+            } else {
+                Some(angle_of_segment(last_vector_end))
+            }
+        } else {
+            None
+        };
         self.last_vector_end = Some(vector_at_end);
 
         if let CheckTeardropState::NotStarted = self.check_teardrop_state {
@@ -179,48 +187,52 @@ impl<'a> SegmentCollector<'a> {
             super::math_curve::flatten_cube(
                 [p0, p11, p21, pm],
                 self.len_per_pixel,
-                &mut self.segs,
-                &|from: Vec2, to: Vec2| Segment {
-                    from,
-                    to,
-                    color: self.color,
-                    next: todo!(),
-                    prev: todo!(),
+                &mut |from: Vec2, to: Vec2| {
+                    self.segs.push(Segment {
+                        from,
+                        to,
+                        color: self.color,
+                        prev_angle,
+                    });
                 },
             );
-            if super::math_curve::is_corner(vector_at_end, vector_at_start) {
+            let prev_angle = if super::math_curve::is_corner(vector_at_end, vector_at_start) {
                 cycle_color(&mut self.color);
+                // This is a teardrop, but we handled it here already no need to check again later.
                 self.check_teardrop_state = CheckTeardropState::NotTeardrop;
-            }
+                None
+            } else {
+                Some(angle_of_segment(pm - p21))
+            };
             super::math_curve::flatten_cube(
                 [pm, p12, p22, p3],
                 self.len_per_pixel,
-                &mut self.segs,
-                &|from: Vec2, to: Vec2| Segment {
-                    from,
-                    to,
-                    color: self.color,
-                    next: todo!(),
-                    prev: todo!(),
+                &mut |from: Vec2, to: Vec2| {
+                    self.segs.push(Segment {
+                        from,
+                        to,
+                        color: self.color,
+                        prev_angle,
+                    });
                 },
             );
         } else {
             super::math_curve::flatten_cube(
                 [p0, p1, p2, p3],
                 self.len_per_pixel,
-                &mut self.segs,
-                &|from: Vec2, to: Vec2| Segment {
-                    from,
-                    to,
-                    color: self.color,
-                    next: todo!(),
-                    prev: todo!(),
+                &mut |from: Vec2, to: Vec2| {
+                    self.segs.push(Segment {
+                        from,
+                        to,
+                        color: self.color,
+                        prev_angle,
+                    });
+                    prev_angle = Some(angle_of_segment(to - from));
                 },
             );
         }
 
         self.current_pos = p3;
-        self.current_subpath_edge_count += 1;
     }
 
     /// Emit a command to close the current subpath.
@@ -228,23 +240,33 @@ impl<'a> SegmentCollector<'a> {
         let p = self.current_subpath_start;
         if !super::math_curve::are_very_close_points(self.current_pos, p) {
             self.line_to(p.x, p.y);
+            self.last_vector_end = Some(p - self.current_pos);
         }
-        self.last_vector_end = Some(p - self.current_pos);
         self.current_pos = p;
 
-        if let CheckTeardropState::MightTeardrop { start_vector } = self.check_teardrop_state {
-            if super::math_curve::is_corner(p - self.current_pos, start_vector) {
+        if let CheckTeardropState::MightTeardrop { start_vector } = self.check_teardrop_state
+            && let Some(last_vector_end) = self.last_vector_end
+        {
+            if super::math_curve::is_corner(last_vector_end, start_vector) {
                 cycle_color(&mut self.color);
-                let midindex = self.segs.len().midpoint(self.start_seg_at_index) / 2;
+                let midindex = self.segs.len().midpoint(self.current_subpath_start_at) / 2;
                 for seg in &mut self.segs[midindex..] {
                     seg.color = self.color;
                 }
-                self.current_subpath_edge_count += 1;
+                self.segs[midindex].prev_angle = None;
             }
         }
 
-        if self.current_subpath_edge_count <= 1 {
-            for seg in &mut self.segs[self.start_seg_at_index..] {
+        if let Some(start_seg) = self.segs.get_mut(self.current_subpath_start_at)
+            && let Some(last_vector_end) = self.last_vector_end
+            && super::math_curve::is_corner(last_vector_end, start_seg.to - start_seg.from)
+        {
+            start_seg.prev_angle = None;
+        }
+
+        // The color was never cycled -> there are no corner
+        if self.color == SegmentColor::BlueRed {
+            for seg in &mut self.segs[self.current_subpath_start_at..] {
                 seg.color = SegmentColor::White;
             }
         }
@@ -252,9 +274,23 @@ impl<'a> SegmentCollector<'a> {
 }
 
 // Algorithm 6, Chlumsky's paper
-fn cycle_color(color: &mut SegmentColor) {
+pub(crate) fn cycle_color(color: &mut SegmentColor) {
     *color = match color {
         SegmentColor::RedGreen => SegmentColor::GreenBlue,
         _ => SegmentColor::RedGreen,
     }
+}
+
+#[cfg(test)]
+mod test {
+    #[test]
+    fn circle_white() {}
+
+    #[test]
+    fn teardrop() {}
+
+    // make sure to test proper previous angle assignment. it should be None if the previous angle
+    // and this angle forms a corner
+
+    // proptest to make sure the thing doesn't crash
 }
