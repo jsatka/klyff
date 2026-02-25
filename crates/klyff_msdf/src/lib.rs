@@ -2,9 +2,9 @@ mod bvh;
 mod math_curve;
 mod math_segment;
 mod msdf;
+mod polygon_clipping;
 mod segment;
 mod skrifa;
-mod split_segments;
 
 pub use math_segment::Aabb;
 pub use msdf::median;
@@ -16,17 +16,19 @@ use math_segment::Segment;
 #[cfg(feature = "skrifa")]
 pub use skrifa::SkrifaFontProvider;
 
-use crate::split_segments::IntersectRemoveState;
+use crate::polygon_clipping::IntersectRemoveState;
 
 /// MSDF texture generator.
 ///
 /// To avoid reallocation, create one instance and reuse for all glyphs' texture generation.
-#[derive(Default)]
+// #[derive(Default)]
 pub struct MsdfGenerator {
     cached_segment_vec: Vec<Segment>,
     cached_nodes: Vec<BvhNode>,
     cached_color: Vec<u8>,
     intersect_remove_state: IntersectRemoveState,
+    last_rect: GlyphRect,
+    last_bound: Aabb,
 }
 
 impl MsdfGenerator {
@@ -37,6 +39,8 @@ impl MsdfGenerator {
             cached_nodes: vec![],
             cached_color: vec![],
             intersect_remove_state: Default::default(),
+            last_rect: GlyphRect::default(),
+            last_bound: Aabb::new(0., 0., 0., 0.),
         }
     }
 
@@ -79,15 +83,19 @@ impl MsdfGenerator {
             let pixel_height = (bound_size.y * px_per_font_unit).round() as usize;
             writer.allocate_glyph(pixel_width, pixel_height)
         };
+        self.last_rect = rect;
+        self.last_bound = bound;
 
         self.cached_nodes.clear();
         self.cached_nodes.reserve(self.cached_segment_vec.len() * 2);
         bvh::build_bvh(&mut self.cached_segment_vec, &mut self.cached_nodes);
-        split_segments::remove_intersecting_shapes(
+        polygon_clipping::remove_intersecting_shapes(
             &mut self.cached_segment_vec,
             &mut self.cached_nodes,
             &mut self.intersect_remove_state,
+            &mut 0.,
         );
+        dbg!(&self.cached_segment_vec);
 
         let rect_size_x = rect.max_x - rect.min_x;
         let rect_size_y = rect.max_y - rect.min_y;
@@ -105,8 +113,13 @@ impl MsdfGenerator {
                     / (rect_size_y - rect.padding_y * 2) as f32;
                 let ybound = bound.min.y + bound_size.y * yt;
                 let pos = glam::vec2(xbound, ybound);
-                let color =
-                    msdf::msdf_bvh(pos, &self.cached_segment_vec, &self.cached_nodes, em_size);
+                let color = msdf::msdf_bvh(
+                    (i, j),
+                    pos,
+                    &self.cached_segment_vec,
+                    &self.cached_nodes,
+                    em_size,
+                );
 
                 let offset = (j * rect_size_x + i) * 3;
                 self.cached_color[offset] = color[0];
@@ -156,10 +169,11 @@ impl MsdfGenerator {
         self.cached_nodes.clear();
         self.cached_nodes.reserve(self.cached_segment_vec.len() * 2);
         bvh::build_bvh(&mut self.cached_segment_vec, &mut self.cached_nodes);
-        split_segments::remove_intersecting_shapes(
+        polygon_clipping::remove_intersecting_shapes(
             &mut self.cached_segment_vec,
             &mut self.cached_nodes,
             &mut self.intersect_remove_state,
+            &mut 0.,
         );
 
         let bound_size = bound.max - bound.min;
@@ -169,6 +183,8 @@ impl MsdfGenerator {
             let pixel_height = (bound_size.y * px_per_font_unit).round() as usize;
             writer.allocate_glyph(pixel_width, pixel_height)
         };
+        self.last_rect = rect;
+        self.last_bound = bound;
 
         let rect_size_x = rect.max_x - rect.min_x;
         let rect_size_y = rect.max_y - rect.min_y;
@@ -201,6 +217,33 @@ impl MsdfGenerator {
         writer.write_to_texture(&self.cached_color, rect);
 
         Ok(())
+    }
+
+    pub fn dbg_contour(&self) -> impl Iterator<Item = (u32, u32, u32, u32, [u8; 3])> {
+        self.cached_segment_vec.iter().map(|seg| {
+            let c = match seg.color {
+                math_segment::SegmentColor::White => [255u8, 255, 255],
+                math_segment::SegmentColor::RedGreen => [255, 255, 0],
+                math_segment::SegmentColor::GreenBlue => [0, 255, 255],
+                math_segment::SegmentColor::BlueRed => [255, 0, 255],
+            };
+
+            fn texcoord(x: f32, y: f32, rect: GlyphRect, bound: Aabb) -> (u32, u32) {
+                let bound_size = bound.max - bound.min;
+                let xt = (x - bound.min.x) / bound_size.x;
+                let yt = (y - bound.min.y) / bound_size.y;
+                let xtex =
+                    (rect.min_x as f32 + xt * (rect.max_x - rect.min_x - 1) as f32).floor() as u32;
+                let ytex =
+                    (rect.min_y as f32 + yt * (rect.max_y - rect.min_y - 1) as f32).floor() as u32;
+                (xtex, ytex)
+            }
+
+            let (fromxtex, fromytex) =
+                texcoord(seg.from.x, seg.from.y, self.last_rect, self.last_bound);
+            let (toxtex, toytex) = texcoord(seg.to.x, seg.to.y, self.last_rect, self.last_bound);
+            (fromxtex, fromytex, toxtex, toytex, c)
+        })
     }
 }
 

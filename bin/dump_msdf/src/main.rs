@@ -147,6 +147,23 @@ fn test_render_with_font(
         let inner_width = swash_image.placement.width as usize;
         let inner_height = swash_image.placement.height as usize;
 
+        let mut contour_image = image::RgbImage::new(width as u32, height as u32);
+        generator
+            .dbg_contour()
+            .for_each(|(fromx, fromy, tox, toy, c)| {
+                line_wu(
+                    (fromx as f32, fromy as f32),
+                    (tox as f32, toy as f32),
+                    c,
+                    |x, y, c| {
+                        if x >= width as u32 || y >= height as u32 {
+                            return;
+                        }
+                        contour_image.put_pixel(x, height as u32 - y - 1, image::Rgb(c))
+                    },
+                );
+            });
+
         let msdf_source_image = image::RgbImage::from_raw(
             width as u32,
             height as u32,
@@ -224,6 +241,7 @@ fn test_render_with_font(
             name,
             glyph_id.to_u32(),
             &[
+                image::DynamicImage::ImageRgb8(contour_image),
                 image::DynamicImage::ImageRgb8(msdf_source_image),
                 image::DynamicImage::ImageRgba8(mtsdf_source_image),
                 msdf_image,
@@ -263,4 +281,89 @@ fn dump_image(output: &std::path::Path, name: &str, id: u32, images: &[image::Dy
     let output_path = output.join(format!("{}_{}.png", name, id));
     std::fs::create_dir_all(output_path.parent().expect("Valid path")).expect("Valid path");
     canvas.save(&output_path).expect("Failed to save image");
+}
+
+pub fn line_wu(
+    (mut x0, mut y0): (f32, f32),
+    (mut x1, mut y1): (f32, f32),
+    c: [u8; 3],
+    mut put_pixel: impl FnMut(u32, u32, [u8; 3]),
+) {
+    let mut plot = |x: f32, y: f32, a: f32| {
+        if x < 0. || y < 0. {
+            return;
+        };
+        let x = x.floor() as u32;
+        let y = y.floor() as u32;
+        put_pixel(
+            x,
+            y,
+            [
+                (c[0] as f32 * a) as u8,
+                (c[1] as f32 * a) as u8,
+                (c[2] as f32 * a) as u8,
+            ],
+        )
+    };
+
+    let steep = (y1 - y0).abs() > (x1 - x0).abs();
+    if steep {
+        std::mem::swap(&mut x0, &mut y0);
+        std::mem::swap(&mut x1, &mut y1);
+    }
+    if x0 > x1 {
+        std::mem::swap(&mut x0, &mut x1);
+        std::mem::swap(&mut y0, &mut y1);
+    }
+
+    let dx = x1 - x0;
+    let dy = y1 - y0;
+    let gradient = if dx < 1e-6 { 1.0 } else { dy / dx };
+
+    let xend = x0.floor();
+    let yend = y0 + gradient * (xend - x0);
+    let xgap = 1. - (x0 - xend);
+    let xpxl1 = xend;
+    let ypxl1 = yend.floor();
+
+    if steep {
+        plot(ypxl1, xpxl1, (1. - yend.fract()) * xgap);
+        plot(ypxl1 + 1., xpxl1, yend.fract() * xgap);
+    } else {
+        plot(xpxl1, ypxl1, (1. - yend.fract()) * xgap);
+        plot(xpxl1, ypxl1 + 1., yend.fract() * xgap);
+    }
+    let mut intery = yend + gradient;
+
+    let xend = x1.floor();
+    let yend = y1 + gradient * (xend - x1);
+    let xgap = 1. - (xend - x1);
+    let xpxl2 = xend;
+    let ypxl2 = yend.floor();
+
+    if steep {
+        plot(ypxl2, xpxl2, (1. - yend.fract()) * xgap);
+        plot(ypxl2 + 1., xpxl2, yend.fract() * xgap);
+    } else {
+        plot(xpxl2, ypxl2, (1. - yend.fract()) * xgap);
+        plot(xpxl2, ypxl2 + 1., yend.fract() * xgap);
+    }
+
+    if steep {
+        let mut x = xpxl1 + 1.;
+        while x <= xpxl2 - 1. {
+            plot(intery.floor(), x, 1. - intery.fract());
+            plot(intery.floor() + 1., x, intery.fract());
+            x += 1.;
+            intery += gradient;
+        }
+    } else {
+        let mut x = xpxl1 + 1.;
+        while x <= xpxl2 - 1. {
+            plot(x, intery.floor(), 1. - intery.fract());
+            plot(x, intery.floor() + 1., intery.fract());
+            x += 1.;
+            intery += gradient;
+        }
+    }
 }

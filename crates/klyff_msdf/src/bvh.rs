@@ -228,9 +228,10 @@ fn visit(
                             s.short_circuited[col] = true;
                         } else {
                             let diff = dist - s.best_dist[col];
-                            let smaller = diff <= -1e-6;
-                            let equal = diff.abs() < 1e-6;
-                            if smaller || (equal && ortho > s.best_orthogonality[col]) {
+                            let smaller = diff < -1.;
+                            let equal = diff.abs() < 1.;
+                            let higher_ortho = ortho > s.best_orthogonality[col];
+                            if smaller || (equal && higher_ortho) {
                                 s.best_dist[col] = dist;
                                 s.best_seg[col] = *from_index + offset;
                                 s.best_orthogonality[col] = ortho;
