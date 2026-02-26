@@ -3,6 +3,7 @@ use glam::Vec2;
 use super::EPS;
 use crate::{math_curve::cross, math_segment::unsigned_dist_point_to_segment_sqr};
 
+#[derive(Debug)]
 pub(super) enum SegmentIntersection {
     /// Lines are parallel, do nothing.
     Parallel,
@@ -28,7 +29,8 @@ pub(super) fn segment_intersection(
     let rxs = cross(r, s);
     let q_p = q - p;
 
-    if rxs.abs() < EPS {
+    // EPS alone is too strict.
+    if rxs.abs() < 0.1 {
         if cross(q_p, r).abs() >= EPS {
             return SegmentIntersection::Parallel;
         } else {
@@ -57,5 +59,27 @@ pub(super) fn segment_intersection(
         SegmentIntersection::NonIntersecting {
             closest_distance_sqr: distance,
         }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use glam::vec2;
+
+    #[test]
+    fn why_did_this_intersect() {
+        let intersect = super::segment_intersection(
+            vec2(-266.352692, 449.187866),
+            vec2(-185.505295, 421.243469),
+            vec2(-184.955231, 421.053345),
+            vec2(-93.310852, 389.377014),
+        );
+        assert!(
+            !matches!(
+                intersect,
+                crate::polygon_clipping::intersection::SegmentIntersection::Intersect { .. }
+            ),
+            "{intersect:?}"
+        );
     }
 }

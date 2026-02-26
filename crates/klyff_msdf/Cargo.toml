@@ -14,3 +14,5 @@ geo-booleanop.workspace = true
 [dev-dependencies]
 proptest.workspace = true
 proptest-derive.workspace = true
+image.workspace = true
+swash.workspace = true

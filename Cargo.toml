@@ -1,6 +1,5 @@
 [workspace]
 members = [
-    "bin/dump_msdf",
     "crates/klyff",
     "crates/klyff_msdf",
 ]

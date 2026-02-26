@@ -49,7 +49,21 @@ pub(super) fn is_valid_segment(
     } else {
         winding_contribution_x(midpoint - glam::vec2(1., 0.), &segment)
     };
-    winding_num.signum() != (winding_num + self_winding).signum()
+
+    let wind_before = zero_one_or_minusone(winding_num);
+    let wind_after = zero_one_or_minusone(winding_num + self_winding);
+
+    wind_before != wind_after
+}
+
+fn zero_one_or_minusone(x: f32) -> f32 {
+    if x > 0.1 {
+        1.
+    } else if x < -0.1 {
+        -1.
+    } else {
+        0.
+    }
 }
 
 fn winding_contribution_x(p: Vec2, seg: &Segment) -> f32 {
@@ -114,4 +128,61 @@ fn winding_contribution_y(p: Vec2, seg: &Segment) -> f32 {
 
     let cross = (seg.to - seg.from).perp_dot(p - seg.from);
     if cross > 0.0 { mult } else { -mult }
+}
+
+#[cfg(test)]
+mod test {
+    use glam::{Vec2, vec2};
+
+    use crate::{
+        SegmentCollector,
+        bvh::{BvhNode, build_bvh},
+        math_segment::Segment,
+    };
+
+    fn make_polys(polys: Vec<Vec<Vec2>>) -> Vec<Segment> {
+        let mut segs = vec![];
+        let mut collector = SegmentCollector::new(&mut segs, 1.);
+        for poly in polys {
+            let mut point_iter = poly.into_iter();
+            if let Some(first) = point_iter.next() {
+                collector.move_to(first.x, first.y);
+            }
+
+            for point in point_iter {
+                collector.line_to(point.x, point.y);
+            }
+
+            collector.close();
+        }
+
+        segs
+    }
+    #[test]
+    fn valid_edge_check() {
+        let mut poly = make_polys(vec![
+            vec![
+                vec2(0.0, 0.0),
+                vec2(0.0, 10.0),
+                vec2(10.0, 10.0),
+                vec2(10.0, 0.0),
+            ],
+            vec![vec2(1., 1.), vec2(1., 9.), vec2(9., 9.), vec2(9., 1.)],
+        ]);
+        let mut nodes: Vec<BvhNode> = vec![];
+        build_bvh(&mut poly, &mut nodes);
+        for (i, s) in poly.iter().enumerate() {
+            if s.from.x == 1. || s.from.x == 9. {
+                assert!(
+                    !super::is_valid_segment(i, &poly, poly.len(), &nodes),
+                    "Segment {s:?} failed"
+                );
+            } else {
+                assert!(
+                    super::is_valid_segment(i, &poly, poly.len(), &nodes),
+                    "Segment {s:?} failed"
+                );
+            }
+        }
+    }
 }

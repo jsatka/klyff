@@ -58,7 +58,7 @@ impl std::fmt::Debug for Segment {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "Segment({:.2},{:.2} : {:.2},{:.2} : {:?}) ",
+            "Segment({:.6},{:.6} : {:.6},{:.6} : {:?}) ",
             self.from.x, self.from.y, self.to.x, self.to.y, self.color,
         )
     }

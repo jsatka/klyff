@@ -20,13 +20,7 @@ use glam::Vec2;
 ///
 /// # Returns
 /// - Pseudo distance in R, G, B color channels.
-pub(crate) fn msdf_bvh(
-    (x, y): (usize, usize),
-    pos: Vec2,
-    segs: &[Segment],
-    nodes: &[BvhNode],
-    em_size: f32,
-) -> [u8; 3] {
+pub(crate) fn msdf_bvh(pos: Vec2, segs: &[Segment], nodes: &[BvhNode], em_size: f32) -> [u8; 3] {
     let (_, best_seg) = bvh_find_closest_seg(pos, segs, nodes);
     let mut result = [0.; 3];
     let mut best_segs = [0; 3];

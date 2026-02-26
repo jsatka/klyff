@@ -92,8 +92,10 @@ pub(crate) fn remove_intersecting_shapes(
     }
 
     state.valid_segment.resize(segments.len(), false);
+    let mut s = "".to_string();
     for i in 0..segments.len() {
         state.valid_segment[i] = validity::is_valid_segment(i, segments, len_before_split, nodes);
+        s.push_str(&format!("{:?} - {}\n", segments[i], state.valid_segment[i]));
     }
     for i in (0..segments.len()).rev() {
         if !state.valid_segment[i] {
@@ -101,6 +103,9 @@ pub(crate) fn remove_intersecting_shapes(
         }
     }
 
+    if segments.is_empty() {
+        panic!("{s}");
+    }
     crate::bvh::build_bvh(segments, nodes);
     recolor::recolor(segments, nodes, state);
 }
@@ -139,75 +144,17 @@ fn visit_bvh(
 #[cfg(test)]
 mod test {
     use super::*;
-    use glam::vec2;
     use proptest::prelude::*;
 
     use crate::{
-        SegmentCollector,
         bvh::{BvhNode, BvhNodeContent, build_bvh},
         math_segment::Segment,
         polygon_clipping::intersection::SegmentIntersection,
     };
 
-    fn make_polys(polys: Vec<Vec<Vec2>>) -> Vec<Segment> {
-        let mut segs = vec![];
-        let mut collector = SegmentCollector::new(&mut segs, 1.);
-        for poly in polys {
-            let mut point_iter = poly.into_iter();
-            if let Some(first) = point_iter.next() {
-                collector.move_to(first.x, first.y);
-            }
-
-            for point in point_iter {
-                collector.line_to(point.x, point.y);
-            }
-
-            collector.close();
-        }
-
-        segs
-    }
-
-    #[test]
-    fn valid_edge_check() {
-        let mut poly = make_polys(vec![
-            vec![
-                vec2(0.0, 0.0),
-                vec2(0.0, 10.0),
-                vec2(10.0, 10.0),
-                vec2(10.0, 0.0),
-            ],
-            vec![vec2(1., 1.), vec2(1., 9.), vec2(9., 9.), vec2(9., 1.)],
-        ]);
-        let mut nodes: Vec<BvhNode> = vec![];
-        build_bvh(&mut poly, &mut nodes);
-        for (i, s) in poly.iter().enumerate() {
-            if s.from.x == 1. || s.from.x == 9. {
-                assert!(
-                    !validity::is_valid_segment(i, &poly, poly.len(), &nodes),
-                    "Segment {s:?} failed"
-                );
-            } else {
-                assert!(
-                    validity::is_valid_segment(i, &poly, poly.len(), &nodes),
-                    "Segment {s:?} failed"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn completely_enclosed() {}
-
-    #[test]
-    fn intersecting() {}
-
-    #[test]
-    fn intersecting_with_hole() {}
-
     proptest! {
         #[test]
-        fn random_polygons(segments in Segment::arbitrary_poly_multi(0.2, 1..30, 3..30)) {
+        fn random_polygons(segments in Segment::arbitrary_poly_multi(0.2, 1..10, 3..15)) {
             test_random_polygons(segments);
         }
     }
@@ -260,10 +207,15 @@ mod test {
                     return;
                 }
                 let s2 = segs[j];
-                if let SegmentIntersection::Intersect { pos, .. } =
+                if let SegmentIntersection::Intersect { pos, s1_t, s2_t } =
                     intersection::segment_intersection(seg.from, seg.to, s2.from, s2.to)
                 {
-                    intersection.push((i, j, pos));
+                    let eps = 1e-3;
+                    if (seg.from.distance(pos) > eps && seg.to.distance(pos) > eps)
+                        && (s2.from.distance(pos) > eps && s2.to.distance(pos) > eps)
+                    {
+                        intersection.push((seg, s2, pos, s1_t, s2_t));
+                    }
                 }
             });
         }

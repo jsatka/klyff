@@ -5,6 +5,9 @@ use super::math_segment::{
 };
 use glam::Vec2;
 
+// This is negligible in font space where glyph spans about 1000
+pub(crate) const DIST_TOLERANCE: f32 = 0.1;
+
 /// A node in a BVH (bounding volume hierarchy).
 pub(crate) struct BvhNode {
     pub(crate) aabb: Aabb,
@@ -217,9 +220,9 @@ fn visit(
         } => {
             let segs = &s.segs[*from_index..*to_index];
             for (offset, seg) in segs.iter().enumerate() {
-                let dist = unsigned_dist_point_to_segment_sqr(s.pos, seg.from, seg.to);
-                let ortho = orthogonality(s.pos, seg.from, seg.to);
                 for col in 0..3 {
+                    let dist = unsigned_dist_point_to_segment_sqr(s.pos, seg.from, seg.to);
+                    let ortho = orthogonality(s.pos, seg.from, seg.to);
                     if seg.has_color(col) {
                         if dist == 0. {
                             s.best_dist[col] = dist;
@@ -228,8 +231,8 @@ fn visit(
                             s.short_circuited[col] = true;
                         } else {
                             let diff = dist - s.best_dist[col];
-                            let smaller = diff < -1.;
-                            let equal = diff.abs() < 1.;
+                            let smaller = diff < -DIST_TOLERANCE;
+                            let equal = diff.abs() < DIST_TOLERANCE;
                             let higher_ortho = ortho > s.best_orthogonality[col];
                             if smaller || (equal && higher_ortho) {
                                 s.best_dist[col] = dist;
@@ -363,9 +366,11 @@ mod test {
                         pos, seg.from, seg.to,
                     );
                     let ortho = crate::math_segment::orthogonality(pos, seg.from, seg.to);
-                    let less = d <= min_dist - 1e-6;
-                    let equal = (d - min_dist).abs() < 1e-6;
-                    if less || (equal && ortho > max_ortho) {
+                    let diff = d - min_dist;
+                    let smaller = diff < -DIST_TOLERANCE;
+                    let equal = diff.abs() < DIST_TOLERANCE;
+                    let higher_ortho = ortho > max_ortho;
+                    if smaller || (equal && higher_ortho) {
                         min_dist = d;
                         min_seg = Some(i);
                         max_ortho = ortho;
@@ -381,11 +386,16 @@ mod test {
                 .1
                 .is_some()
                 .then_some(actual_closest_seg.0);
-            assert_eq!(
-                closest_seg_dist, actual_closest_seg_dist,
-                "Actual closest edge is at {actual_closest_seg_index:?} (d = {actual_closest_seg_dist:?}), \
+            let valid = match (closest_seg_dist, actual_closest_seg_dist) {
+                (Some(calc), Some(actual)) => (calc - actual).abs() < DIST_TOLERANCE,
+                (x, y) => x == y,
+            };
+            if !valid {
+                panic!(
+                    "Actual closest edge is at {actual_closest_seg_index:?} (d = {actual_closest_seg_dist:?}), \
 while calculation yield {closest_seg_index:?} (d = {closest_seg_dist:?})"
-            );
+                );
+            };
         }
     }
 }
