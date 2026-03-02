@@ -20,18 +20,17 @@ impl MsdfTexture {
 }
 
 impl TextureWriter for MsdfTexture {
-    fn pixels_per_em(&self) -> f32 {
-        self.ppem
-    }
-
     fn allocate_glyph(&mut self, size: GlyphSize) -> klyff_msdf::GlyphRect {
+        let width = (size.width_em() * self.ppem).round() as usize;
+        let height = (size.height_em() * self.ppem).round() as usize;
         klyff_msdf::GlyphRect {
             min_x: 0,
             min_y: 0,
-            max_x: size.width() + 20,
-            max_y: size.height() + 20,
+            max_x: width + 20,
+            max_y: height + 20,
             padding_x: 10,
             padding_y: 10,
+            atlas_id: 0,
         }
     }
 

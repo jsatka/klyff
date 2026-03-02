@@ -12,7 +12,6 @@ use glam::{Vec2, vec2};
 /// directly, but instead accepts an exclusive reference to the Vec, so the vec can be reused between
 /// different glyphs.
 pub struct SegmentCollector<'a> {
-    len_per_pixel: f32,
     segs: &'a mut Vec<Segment>,
     current_subpath_start: Vec2,
     current_pos: Vec2,
@@ -20,6 +19,7 @@ pub struct SegmentCollector<'a> {
     last_vector_end: Option<Vec2>,
     color: SegmentColor,
     check_teardrop_state: CheckTeardropState,
+    split_seg_at_deviation: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -35,7 +35,7 @@ impl<'a> SegmentCollector<'a> {
     /// # Parameters
     /// - `store_segment_to`: the Vec to store the segments into. User of the API is responsible
     ///   for allocating the Vec as needed. This vec will be immediately cleared in this method.
-    pub(crate) fn new(store_segment_to: &'a mut Vec<Segment>, len_per_pixel: f32) -> Self {
+    pub(crate) fn new(store_segment_to: &'a mut Vec<Segment>, split_seg_at_deviation: f32) -> Self {
         store_segment_to.clear();
         Self {
             segs: store_segment_to,
@@ -45,7 +45,7 @@ impl<'a> SegmentCollector<'a> {
             last_vector_end: None,
             color: SegmentColor::BlueRed,
             check_teardrop_state: CheckTeardropState::NotStarted,
-            len_per_pixel,
+            split_seg_at_deviation,
         }
     }
 
@@ -140,7 +140,7 @@ impl<'a> SegmentCollector<'a> {
         } else {
             super::math_curve::flatten_quad(
                 [p0, p1, p2],
-                self.len_per_pixel,
+                self.split_seg_at_deviation,
                 &mut |from: Vec2, mid: Vec2, to: Vec2| {
                     self.segs.push(Segment {
                         from,
@@ -190,7 +190,7 @@ impl<'a> SegmentCollector<'a> {
             let (p11, p21, pm, p12, p22) = super::math_curve::split_cube(p0, p1, p2, p3);
             super::math_curve::flatten_cube(
                 [p0, p11, p21, pm],
-                self.len_per_pixel,
+                self.split_seg_at_deviation,
                 &mut |from: Vec2, mid: Vec2, to: Vec2| {
                     self.segs.push(Segment {
                         from,
@@ -211,7 +211,7 @@ impl<'a> SegmentCollector<'a> {
             };
             super::math_curve::flatten_cube(
                 [pm, p12, p22, p3],
-                self.len_per_pixel,
+                self.split_seg_at_deviation,
                 &mut |from: Vec2, mid: Vec2, to: Vec2| {
                     self.segs.push(Segment {
                         from,
@@ -225,7 +225,7 @@ impl<'a> SegmentCollector<'a> {
         } else {
             super::math_curve::flatten_cube(
                 [p0, p1, p2, p3],
-                self.len_per_pixel,
+                self.split_seg_at_deviation,
                 &mut |from: Vec2, mid: Vec2, to: Vec2| {
                     self.segs.push(Segment {
                         from,
