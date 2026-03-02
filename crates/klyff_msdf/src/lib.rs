@@ -98,8 +98,8 @@ impl MsdfGenerator {
             &mut self.cached_segment_vec,
             &mut self.cached_nodes,
             &mut self.intersect_remove_state,
-            &mut 0.,
         );
+        dbg!(&self.cached_segment_vec);
 
         let rect_size_x = rect.max_x - rect.min_x;
         let rect_size_y = rect.max_y - rect.min_y;
@@ -172,7 +172,6 @@ impl MsdfGenerator {
             &mut self.cached_segment_vec,
             &mut self.cached_nodes,
             &mut self.intersect_remove_state,
-            &mut 0.,
         );
 
         let bound_size = bound.max - bound.min;

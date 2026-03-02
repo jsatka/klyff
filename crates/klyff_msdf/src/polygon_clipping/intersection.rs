@@ -15,6 +15,9 @@ pub(super) enum SegmentIntersection {
     /// Split seg1 and seg2, and defer validation check until later.
     Intersect { s1_t: f32, s2_t: f32, pos: Vec2 },
 }
+
+/// Tests if two segments intersect. The intersection point must not be the start or end point of
+/// at least one segment (i.e T junction and X junctions counts as intersecting, but V junction does not)
 pub(super) fn segment_intersection(
     s1_from: Vec2,
     s1_to: Vec2,
@@ -67,12 +70,63 @@ mod test {
     use glam::vec2;
 
     #[test]
-    fn why_did_this_intersect() {
+    fn should_not_intersect() {
         let intersect = super::segment_intersection(
             vec2(-266.352692, 449.187866),
             vec2(-185.505295, 421.243469),
             vec2(-184.955231, 421.053345),
             vec2(-93.310852, 389.377014),
+        );
+        assert!(
+            !matches!(
+                intersect,
+                crate::polygon_clipping::intersection::SegmentIntersection::Intersect { .. }
+            ),
+            "{intersect:?}"
+        );
+    }
+
+    #[test]
+    fn should_intersect_t_junction() {
+        let intersect = super::segment_intersection(
+            vec2(0.0, 0.0),
+            vec2(10.0, 10.0),
+            vec2(2.0, 2.0),
+            vec2(8.0, -8.0),
+        );
+        assert!(
+            matches!(
+                intersect,
+                crate::polygon_clipping::intersection::SegmentIntersection::Intersect { .. }
+            ),
+            "{intersect:?}"
+        );
+    }
+
+    #[test]
+    fn should_intersect_x_junction() {
+        let intersect = super::segment_intersection(
+            vec2(0.0, 0.0),
+            vec2(10.0, 10.0),
+            vec2(0.0, 10.0),
+            vec2(10.0, 0.0),
+        );
+        assert!(
+            matches!(
+                intersect,
+                crate::polygon_clipping::intersection::SegmentIntersection::Intersect { .. }
+            ),
+            "{intersect:?}"
+        );
+    }
+
+    #[test]
+    fn should_not_intersect_v_junction() {
+        let intersect = super::segment_intersection(
+            vec2(0.0, 0.0),
+            vec2(10.0, 10.0),
+            vec2(0.0, 0.0),
+            vec2(8.0, 6.0),
         );
         assert!(
             !matches!(

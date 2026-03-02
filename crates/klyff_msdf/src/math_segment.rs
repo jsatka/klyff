@@ -4,6 +4,8 @@
 //!
 //! Based on chapter 2 of chlumsky's thesis.
 
+use std::f64::consts::PI;
+
 use super::math_curve::cross;
 use glam::{Vec2, vec2};
 
@@ -13,6 +15,13 @@ pub(crate) struct Segment {
     pub(crate) to: Vec2,
     pub(crate) color: SegmentColor,
     pub(crate) prev_angle: Option<i16>,
+
+    /// Quadratic bezier mid point.
+    /// All bezier edges in this context are flattened to very short and almost straight lines.
+    /// This straight line is used in most calculation (closest segment, polygon clipping, etc.).
+    /// The final MSDF calculation step for each pixel uses this quad bezier midpoint for
+    /// additional accuracy.
+    pub(crate) mid: Vec2,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -35,6 +44,7 @@ impl Segment {
     pub(crate) fn centroid_coord(&self, axis: Axis) -> f32 {
         (select(self.from, axis) + select(self.to, axis)) / 2.
     }
+
     pub(crate) fn has_color(&self, channel: usize) -> bool {
         match self.color {
             SegmentColor::White => true,
@@ -47,6 +57,25 @@ impl Segment {
     pub(crate) fn angle(&self) -> i16 {
         angle_of_segment(self.to - self.from)
     }
+
+    pub(crate) fn split_at(&self, t: f32, pos: Vec2) -> (Segment, Segment) {
+        fn interpolate(a: Vec2, b: Vec2, t: f32) -> Vec2 {
+            a + t * (b - a)
+        }
+
+        let seg1 = Segment {
+            to: pos,
+            mid: interpolate(self.from, self.mid, t),
+            ..*self
+        };
+        let seg2 = Segment {
+            from: pos,
+            mid: interpolate(self.mid, self.to, t),
+            prev_angle: Some(seg1.angle()),
+            ..*self
+        };
+        (seg1, seg2)
+    }
 }
 
 pub(crate) fn angle_of_segment(dir: Vec2) -> i16 {
@@ -58,8 +87,8 @@ impl std::fmt::Debug for Segment {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "Segment({:.6},{:.6} : {:.6},{:.6} : {:?}) ",
-            self.from.x, self.from.y, self.to.x, self.to.y, self.color,
+            "Segment({:.2},{:.2} : {:.2},{:.2} : {:.2},{:.2} : {:?}) ",
+            self.from.x, self.from.y, self.mid.x, self.mid.y, self.to.x, self.to.y, self.color,
         )
     }
 }
@@ -146,36 +175,182 @@ impl Aabb {
     }
 }
 
+const EPS: f32 = 1e-6;
+// Cardano's method
+fn solve_cubic_polynomial(
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+) -> (Option<f64>, Option<f64>, Option<f64>) {
+    // Normalize: x³ + ax² + bx + c
+    let (a, b, c) = (b / a, c / a, d / a);
+
+    let a2 = a * a;
+    let q = 1. / 9. * (a2 - 3. * b);
+    let r = 1. / 54. * (a * (2. * a2 - 9. * b) + 27. * c);
+    let r2 = r * r;
+    let q3 = q * q * q;
+    let a = a / 3.;
+    if r2 < q3 {
+        let t = (r / q3.sqrt()).clamp(-1., 1.);
+        let t = t.acos();
+        let q = -2. * q.sqrt();
+        (
+            Some(q * (t / 3.).cos() - a),
+            Some(q * ((t + 2. * PI) / 3.).cos() - a),
+            Some(q * ((t - 2. * PI) / 3.).cos() - a),
+        )
+    } else {
+        let u = (r.abs() + (r2 - q3).sqrt()).cbrt() * if r < 0. { 1. } else { -1. };
+        let v = if u == 0. { 0. } else { q / u };
+        let x0 = u + v - a;
+        if u == v || (u - v).abs() < (u + v).abs() * 1e-12 {
+            let x1 = (u + v) * -0.5 - a;
+            (Some(x0), Some(x1), None)
+        } else {
+            (Some(x0), None, None)
+        }
+    }
+}
+
+/// Evaluates a position on a quad bezier.
+fn quad_bezier(p0: Vec2, p1: Vec2, p2: Vec2, t: f32) -> Vec2 {
+    p0 + 2. * t * (p1 - p0) + t * t * (p2 - 2. * p1 + p0)
+}
+
+/// Evaluates a tangent on a quad bezier.
+fn d_quad_bezier(p0: Vec2, p1: Vec2, p2: Vec2, t: f32) -> Vec2 {
+    2. * (p1 - p0) + 2. * t * (p2 - 2. * p1 + p0)
+}
+
 /// True signed distance from a point to a segment.
 ///
 /// Chlumsky's thesis, Formula 2.41
-pub(crate) fn signed_dist_point_to_segment(pos: Vec2, from: Vec2, to: Vec2) -> f32 {
-    let tangent = to - from;
-    if tangent.length_squared() <= 1e-6 {
-        let perpendicular = pos - from.midpoint(to);
-        return cross(tangent, perpendicular).signum() * (pos - from).length_squared();
+pub(crate) fn signed_dist_point_to_segment(pos: Vec2, from: Vec2, mid: Vec2, to: Vec2) -> f32 {
+    let p = pos - from;
+    let p1 = mid - from;
+    let p2 = to - 2. * mid + from;
+    if p2.dot(p2) <= EPS {
+        let tangent = to - from;
+        if tangent.length_squared() <= 1e-6 {
+            let perpendicular = pos - from.midpoint(to);
+            return cross(tangent, perpendicular).signum() * (pos - from).length();
+        }
+        // Can NOT use clamped t for sign calculation here, since the cross product might flip sign
+        // when the point is outside the [0, 1] range.
+        let t = (pos - from).dot(tangent) / tangent.length_squared();
+        let t_clamp = t.clamp(0., 1.);
+        let projected = from + (to - from) * t;
+        let projected_clamp = from + (to - from) * t_clamp;
+        let perpendicular = projected - pos;
+        let shortest = projected_clamp - pos;
+        cross(tangent, perpendicular).signum() * shortest.length()
+    } else {
+        let (t1, t2, t3) = solve_cubic_polynomial(
+            dot_f64(p2, p2),
+            3. * dot_f64(p1, p2),
+            2. * dot_f64(p1, p1) - dot_f64(p2, p),
+            -dot_f64(p1, p),
+        );
+
+        let mut min_dist = f32::MAX;
+        for t in [t1, t2, t3, Some(0.), Some(1.)].into_iter().flatten() {
+            if t < 0. || t > 1. {
+                continue;
+            }
+
+            let perpendicular = quad_bezier(from, mid, to, t as f32) - pos;
+            let dist = perpendicular.length();
+            if dist < min_dist.abs() {
+                min_dist =
+                    dist * cross(d_quad_bezier(from, mid, to, t as f32), perpendicular).signum();
+            }
+        }
+
+        min_dist
     }
-    // Can NOT use clamped t for sign calculation here, since the cross product might flip sign
-    // when the point is outside the [0, 1] range.
-    let t = (pos - from).dot(tangent) / tangent.length_squared();
-    let t_clamp = t.clamp(0., 1.);
-    let projected = from + (to - from) * t;
-    let projected_clamp = from + (to - from) * t_clamp;
-    let perpendicular = projected - pos;
-    let shortest = projected_clamp - pos;
-    cross(tangent, perpendicular).signum() * shortest.length()
 }
 
-/// Orthogonality measure from a point to a segment.
+fn dot_f64(a: Vec2, b: Vec2) -> f64 {
+    a.x as f64 * b.x as f64 + a.y as f64 * b.y as f64
+}
+
+/// Signed pseudo distance from a point to a line segment.
 ///
-/// Used to disambiguate between segments with the same distance to a point.
-/// See Chlumsky's thesis, Formula 2.43
-pub(crate) fn orthogonality(pos: Vec2, from: Vec2, to: Vec2) -> f32 {
-    let tangent = to - from;
-    let t = (pos - from).dot(tangent) / tangent.length_squared();
-    let t_clamp = t.clamp(0., 1.);
-    let projected = from + (to - from) * t_clamp;
-    cross(tangent.normalize(), (pos - projected).normalize()).abs()
+/// This distance is only meaningful if taken to the closest line segment.
+/// See Chlumsky's thesis, Formula 2.28 and section 2.4
+pub(crate) fn pseudo_signed_dist_point_to_segment(
+    pos: Vec2,
+    from: Vec2,
+    mid: Vec2,
+    to: Vec2,
+) -> f32 {
+    let p = pos - from;
+    let p1 = mid - from;
+    let p2 = to - 2. * mid + from;
+    if p2.dot(p2) <= EPS {
+        let tangent = to - from;
+        if tangent.length_squared() <= 1e-6 {
+            let perpendicular = pos - from.midpoint(to);
+            return cross(tangent, perpendicular).signum() * (pos - from).length();
+        }
+        let t = (pos - from).dot(tangent) / tangent.length_squared();
+        let projected = from + (to - from) * t;
+        let perpendicular = projected - pos;
+        cross(tangent, perpendicular).signum() * perpendicular.length()
+    } else {
+        let (t1, t2, t3) = solve_cubic_polynomial(
+            dot_f64(p2, p2),
+            3. * dot_f64(p1, p2),
+            2. * dot_f64(p1, p1) - dot_f64(p2, p),
+            -dot_f64(p1, p),
+        );
+
+        let mut min_dist = f32::MAX;
+        for t in [t1, t2, t3].into_iter().flatten() {
+            let x = d_quad_bezier(from, mid, to, t as f32)
+                .dot(quad_bezier(from, mid, to, t as f32) - pos)
+                .abs();
+            assert!(x < 1., "{x}");
+            if t < 0. {
+                let tangent = mid - from;
+                let perpendicular = if tangent.length_squared() <= 1e-6 {
+                    pos - from.midpoint(mid)
+                } else {
+                    let t = (pos - from).dot(tangent) / tangent.length_squared();
+                    let projected = from + tangent * t;
+                    projected - pos
+                };
+                let dist = perpendicular.length();
+                if dist < min_dist.abs() {
+                    min_dist = dist * cross(tangent, perpendicular).signum();
+                }
+            } else if t > 1. {
+                let tangent = to - mid;
+                let perpendicular = if tangent.length_squared() <= 1e-6 {
+                    pos - mid.midpoint(to)
+                } else {
+                    let t = (pos - mid).dot(tangent) / tangent.length_squared();
+                    let projected = mid + tangent * t;
+                    projected - pos
+                };
+                let dist = perpendicular.length();
+                if dist < min_dist.abs() {
+                    min_dist = dist * cross(tangent, perpendicular).signum();
+                }
+            } else {
+                let perpendicular = quad_bezier(from, mid, to, t as f32) - pos;
+                let dist = perpendicular.length();
+                if dist < min_dist.abs() {
+                    min_dist = dist
+                        * cross(d_quad_bezier(from, mid, to, t as f32), perpendicular).signum();
+                }
+            }
+        }
+
+        min_dist
+    }
 }
 
 /// Unsigned, true distance from a point to a line segment, squared.
@@ -191,22 +366,19 @@ pub(crate) fn unsigned_dist_point_to_segment_sqr(pos: Vec2, from: Vec2, to: Vec2
     shortest.length_squared()
 }
 
-/// Signed pseudo distance from a point to a line segment.
+/// Orthogonality measure from a point to a segment.
 ///
-/// This distance is only meaningful if taken to the closest line segment.
-/// See Chlumsky's thesis, Formula 2.28 and section 2.4
-pub(crate) fn pseudo_signed_dist_point_to_segment(pos: Vec2, from: Vec2, to: Vec2) -> f32 {
+/// Used to disambiguate between segments with the same distance to a point.
+/// See Chlumsky's thesis, Formula 2.43
+pub(crate) fn orthogonality(pos: Vec2, from: Vec2, to: Vec2) -> f32 {
     let tangent = to - from;
-    if tangent.length_squared() <= 1e-6 {
-        let perpendicular = pos - from.midpoint(to);
-        return cross(tangent, perpendicular).signum() * (pos - from).length_squared();
-    }
     let t = (pos - from).dot(tangent) / tangent.length_squared();
-    let projected = from + (to - from) * t;
-    let perpendicular = projected - pos;
-    cross(tangent, perpendicular).signum() * perpendicular.length()
+    let t_clamp = t.clamp(0., 1.);
+    let projected = from + (to - from) * t_clamp;
+    cross(tangent.normalize(), (pos - projected).normalize()).abs()
 }
 
+/// Distance from a point to an infinite straight line.
 pub(crate) fn distance_point_to_line(pos: Vec2, from: Vec2, to: Vec2) -> f32 {
     let v1 = to - from;
     let v2 = pos - from;
@@ -314,6 +486,7 @@ impl Segment {
                     to: wrap[1],
                     color: c,
                     prev_angle: None,
+                    mid: wrap[0].midpoint(wrap[1]),
                 }
                 .angle();
                 for seg in verts.windows(2).chain(std::iter::once(wrap.as_slice())) {
@@ -330,6 +503,7 @@ impl Segment {
                     };
                     let seg = Segment {
                         from,
+                        mid: from.midpoint(to),
                         to,
                         color: c,
                         prev_angle,

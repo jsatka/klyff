@@ -81,6 +81,7 @@ impl<'a> SegmentCollector<'a> {
         };
         self.segs.push(Segment {
             from: self.current_pos,
+            mid: self.current_pos.midpoint(pos),
             to: pos,
             color: self.color,
             prev_angle,
@@ -122,6 +123,7 @@ impl<'a> SegmentCollector<'a> {
 
             self.segs.push(Segment {
                 from: p0,
+                mid: p0.midpoint(mid),
                 to: mid,
                 color: self.color,
                 prev_angle,
@@ -130,6 +132,7 @@ impl<'a> SegmentCollector<'a> {
             cycle_color(&mut self.color);
             self.segs.push(Segment {
                 from: mid,
+                mid: mid.midpoint(p2),
                 to: p2,
                 color: self.color,
                 prev_angle: None,
@@ -138,9 +141,10 @@ impl<'a> SegmentCollector<'a> {
             super::math_curve::flatten_quad(
                 [p0, p1, p2],
                 self.len_per_pixel,
-                &mut |from: Vec2, to: Vec2| {
+                &mut |from: Vec2, mid: Vec2, to: Vec2| {
                     self.segs.push(Segment {
                         from,
+                        mid,
                         to,
                         color: self.color,
                         prev_angle,
@@ -187,9 +191,10 @@ impl<'a> SegmentCollector<'a> {
             super::math_curve::flatten_cube(
                 [p0, p11, p21, pm],
                 self.len_per_pixel,
-                &mut |from: Vec2, to: Vec2| {
+                &mut |from: Vec2, mid: Vec2, to: Vec2| {
                     self.segs.push(Segment {
                         from,
+                        mid,
                         to,
                         color: self.color,
                         prev_angle,
@@ -207,9 +212,10 @@ impl<'a> SegmentCollector<'a> {
             super::math_curve::flatten_cube(
                 [pm, p12, p22, p3],
                 self.len_per_pixel,
-                &mut |from: Vec2, to: Vec2| {
+                &mut |from: Vec2, mid: Vec2, to: Vec2| {
                     self.segs.push(Segment {
                         from,
+                        mid,
                         to,
                         color: self.color,
                         prev_angle,
@@ -220,9 +226,10 @@ impl<'a> SegmentCollector<'a> {
             super::math_curve::flatten_cube(
                 [p0, p1, p2, p3],
                 self.len_per_pixel,
-                &mut |from: Vec2, to: Vec2| {
+                &mut |from: Vec2, mid: Vec2, to: Vec2| {
                     self.segs.push(Segment {
                         from,
+                        mid,
                         to,
                         color: self.color,
                         prev_angle,
@@ -283,14 +290,134 @@ pub(crate) fn cycle_color(color: &mut SegmentColor) {
 
 #[cfg(test)]
 mod test {
-    #[test]
-    fn circle_white() {}
+    use glam::vec2;
+
+    use crate::{SegmentCollector, math_segment::SegmentColor};
 
     #[test]
-    fn teardrop() {}
+    fn circle_white() {
+        let mut segs = vec![];
+        let mut collector = SegmentCollector::new(&mut segs, 1.);
+        collector.move_to(5.0, 0.0);
+        collector.curve_to(10.0, 0.0, 10.0, 10.0, 5.0, 10.0);
+        collector.curve_to(0.0, 10.0, 0.0, 0.0, 5.0, 0.0);
+        collector.close();
+        let all_white = segs.iter().all(|x| x.color == SegmentColor::White);
+        assert!(all_white, "Smooth contour should be colored white.");
+    }
 
-    // make sure to test proper previous angle assignment. it should be None if the previous angle
-    // and this angle forms a corner
+    #[test]
+    fn teardrop_cubic_bezier() {
+        let mut segs = vec![];
+        let mut collector = SegmentCollector::new(&mut segs, 1.);
+        collector.move_to(0.0, 0.0);
+        collector.curve_to(10.0, 0.0, 0.0, 10.0, 0.0, 0.0);
+        collector.close();
+        let start_curve = segs
+            .iter()
+            .find(|x| x.from.length() <= 1e-6)
+            .expect("Can find start segment of curve");
+        let end_curve = segs
+            .iter()
+            .find(|x| x.to.length() <= 1e-6)
+            .expect("Can find end segment of curve");
+        assert_ne!(
+            start_curve.color, end_curve.color,
+            "Starting and ending segment of teardrop shape form a corner and should have different color."
+        );
+    }
 
-    // proptest to make sure the thing doesn't crash
+    #[test]
+    fn teardrop_multi() {
+        let mut segs = vec![];
+        let mut collector = SegmentCollector::new(&mut segs, 1.);
+        collector.move_to(0.0, 0.0);
+        collector.curve_to(5.0, 0.0, 10.0, 0.0, 5.0, 5.0);
+        collector.curve_to(0.0, 10.0, 0.0, 5.0, 0.0, 0.0);
+        collector.close();
+        let start_curve = segs
+            .iter()
+            .find(|x| x.from.length() <= 1e-6)
+            .expect("Can find start segment of curve");
+        let end_curve = segs
+            .iter()
+            .find(|x| x.to.length() <= 1e-6)
+            .expect("Can find end segment of curve");
+        assert_ne!(
+            start_curve.color, end_curve.color,
+            "Starting and ending segment of teardrop shape forms a corner and should have different color."
+        );
+    }
+
+    #[test]
+    fn polygon() {
+        let points = [
+            vec2(0.0, 0.0),
+            vec2(5.0, 0.0),
+            vec2(10.0, 3.0),
+            vec2(11.0, 7.0),
+            vec2(8.0, 10.0),
+        ];
+        let mut segs = vec![];
+        let mut collector = SegmentCollector::new(&mut segs, 1.);
+        collector.move_to(points[0].x, points[0].y);
+        for point in &points[1..] {
+            collector.line_to(point.x, point.y);
+        }
+        collector.close();
+
+        for point in points {
+            let out_seg = segs
+                .iter()
+                .find(|x| x.from.distance(point) <= 1e-6)
+                .expect("Can find start segment of curve");
+            let in_seg = segs
+                .iter()
+                .find(|x| x.to.distance(point) <= 1e-6)
+                .expect("Can find end segment of curve");
+            assert_ne!(
+                out_seg.color, in_seg.color,
+                "Two segments that form a corner should have different color."
+            );
+        }
+    }
+
+    #[test]
+    fn two_polygon() {
+        let points = [
+            vec2(0.0, 0.0),
+            vec2(5.0, 0.0),
+            vec2(10.0, 3.0),
+            vec2(11.0, 7.0),
+            vec2(8.0, 10.0),
+        ];
+
+        let mut segs = vec![];
+        let mut collector = SegmentCollector::new(&mut segs, 1.);
+        collector.move_to(points[0].x, points[0].y);
+        for point in &points[1..] {
+            collector.line_to(point.x, point.y);
+        }
+        collector.close();
+        collector.move_to(points[0].x + 100., points[0].y + 100.);
+        for point in &points[1..] {
+            collector.line_to(point.x + 100., point.y + 100.);
+        }
+        collector.close();
+
+        for point in points {
+            let out_seg = segs
+                .iter()
+                .find(|x| x.from.distance(point) <= 1e-6)
+                .expect("Can find start segment of curve");
+            let in_seg = segs
+                .iter()
+                .find(|x| x.to.distance(point) <= 1e-6)
+                .expect("Can find end segment of curve");
+            assert_ne!(
+                out_seg.color, in_seg.color,
+                "Two segments that form a corner should have different color."
+            );
+        }
+    }
 }

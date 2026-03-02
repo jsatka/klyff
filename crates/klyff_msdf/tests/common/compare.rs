@@ -6,7 +6,7 @@ pub struct LumaImageBuffer<'a> {
 
 const BLACK_THRESHOLD: u8 = 10;
 const WHITE_THRESHOLD: u8 = 245;
-const MAX_DEVIATION_RATIO: f32 = 0.15;
+const MAX_DEVIATION_RATIO: f32 = 0.02;
 
 fn trim(img: &LumaImageBuffer<'_>) -> (usize, usize, usize, usize) {
     let mut min_x = img.width;

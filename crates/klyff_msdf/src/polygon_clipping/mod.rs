@@ -24,12 +24,13 @@ struct Split {
     pos: Vec2,
 }
 
+/// Split intersecting segments and discard edges that do not contribute to shape outline.
 pub(crate) fn remove_intersecting_shapes(
     segments: &mut Vec<Segment>,
     nodes: &mut Vec<BvhNode>,
     state: &mut IntersectRemoveState,
-    shape_closest_distance_sqr: &mut f32,
-) {
+) -> f32 {
+    let mut shape_closest_distance_sqr = f32::MAX;
     state.splits.clear();
 
     // collect intersections
@@ -46,7 +47,7 @@ pub(crate) fn remove_intersecting_shapes(
                 intersection::SegmentIntersection::NonIntersecting {
                     closest_distance_sqr,
                 } => {
-                    *shape_closest_distance_sqr =
+                    shape_closest_distance_sqr =
                         shape_closest_distance_sqr.min(closest_distance_sqr);
                 }
                 intersection::SegmentIntersection::Intersect { s1_t, s2_t, pos } => {
@@ -66,7 +67,7 @@ pub(crate) fn remove_intersecting_shapes(
     }
 
     if state.splits.is_empty() {
-        return;
+        return shape_closest_distance_sqr;
     }
 
     state
@@ -83,10 +84,9 @@ pub(crate) fn remove_intersecting_shapes(
 
     // split segments at intersections
     for i in 0..state.splits.len() {
-        let Split { seg_index, pos, .. } = state.splits[i];
+        let Split { seg_index, pos, t } = state.splits[i];
         let seg = segments[seg_index];
-        let seg1 = Segment { to: pos, ..seg };
-        let seg2 = Segment { from: pos, ..seg };
+        let (seg1, seg2) = seg.split_at(t, pos);
         segments[seg_index] = seg1;
         segments.push(seg2);
     }
@@ -108,6 +108,8 @@ pub(crate) fn remove_intersecting_shapes(
     }
     crate::bvh::build_bvh(segments, nodes);
     recolor::recolor(segments, nodes, state);
+
+    shape_closest_distance_sqr
 }
 
 fn visit_bvh(
@@ -162,7 +164,7 @@ mod test {
         let mut nodes: Vec<BvhNode> = vec![];
         build_bvh(&mut segs, &mut nodes);
         let mut state = IntersectRemoveState::default();
-        remove_intersecting_shapes(&mut segs, &mut nodes, &mut state, &mut 0.);
+        remove_intersecting_shapes(&mut segs, &mut nodes, &mut state);
 
         for (i, node) in nodes.iter().enumerate() {
             match &node.content {

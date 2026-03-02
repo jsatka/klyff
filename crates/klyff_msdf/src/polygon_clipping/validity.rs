@@ -2,6 +2,7 @@ use glam::Vec2;
 
 use crate::{bvh::BvhNode, math_segment::Segment, polygon_clipping::EPS};
 
+/// Tests if a segment contributes to the overall outline of a shape, if so then it's valid.
 pub(super) fn is_valid_segment(
     segment_index: usize,
     segs: &[Segment],
@@ -159,7 +160,7 @@ mod test {
         segs
     }
     #[test]
-    fn valid_edge_check() {
+    fn valid_edge_check_contained() {
         let mut poly = make_polys(vec![
             vec![
                 vec2(0.0, 0.0),

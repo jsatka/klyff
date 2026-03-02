@@ -28,7 +28,7 @@ pub(crate) fn msdf_bvh(pos: Vec2, segs: &[Segment], nodes: &[BvhNode], em_size: 
         if let Some(seg) = best_seg[col] {
             best_segs[col] = seg;
             let seg = &segs[seg];
-            let pseudo_dist = pseudo_signed_dist_point_to_segment(pos, seg.from, seg.to);
+            let pseudo_dist = pseudo_signed_dist_point_to_segment(pos, seg.from, seg.mid, seg.to);
             result[col] = pseudo_dist;
         }
     }
@@ -60,7 +60,7 @@ pub(crate) fn mtsdf_bvh(pos: Vec2, segs: &[Segment], nodes: &[BvhNode], em_size:
     for col in 0..3 {
         if let Some(seg_index) = best_seg[col] {
             let seg = &segs[seg_index];
-            let pseudo_dist = pseudo_signed_dist_point_to_segment(pos, seg.from, seg.to);
+            let pseudo_dist = pseudo_signed_dist_point_to_segment(pos, seg.from, seg.mid, seg.to);
             result[col] = pseudo_dist;
 
             let true_dist = unsigned_dist_point_to_segment_sqr(pos, seg.from, seg.to);
@@ -77,8 +77,8 @@ pub(crate) fn mtsdf_bvh(pos: Vec2, segs: &[Segment], nodes: &[BvhNode], em_size:
     }
 
     if closest_distance.is_finite() {
-        closest_distance =
-            signed_dist_point_to_segment(pos, segs[closest_segment].from, segs[closest_segment].to);
+        let seg = segs[closest_segment];
+        closest_distance = signed_dist_point_to_segment(pos, seg.from, seg.mid, seg.to);
     } else {
         closest_distance = 0.;
     }
@@ -154,6 +154,8 @@ pub(crate) fn collision_correct(colors: &mut [u8], width: usize, height: usize, 
     }
 }
 
+/// Returns the most common value out of the three.
+/// In a MSDF, the median of the 3 channels at each pixel yields the pseudo distance field.
 pub fn median(r: u8, g: u8, b: u8) -> u8 {
     u8::max(r.min(g), r.max(g).min(b))
 }
