@@ -1,5 +1,5 @@
 use crate::{
-    Aabb, FontProvider, ReadGlyphOutlineError,
+    Aabb, OutlineProvider, ReadGlyphOutlineError,
     bvh::{BvhNode, build_bvh},
     math_segment::Segment,
     msdf::{collision_correct, msdf_bvh, mtsdf_bvh},
@@ -60,12 +60,12 @@ impl MsdfGenerator {
     /// # #[cfg(feature = "skrifa")]
     /// # {
     /// use klyff_msdf::{GlyphOutline, MsdfGenerator};
-    /// use klyff_msdf::SkrifaFontProvider;
+    /// use klyff_msdf::SkrifaOutlineProvider;
     /// use klyff_msdf::skrifa::{FontRef, GlyphId};
     ///
     /// fn gen_msdf(font: FontRef<'_>, glyph_id: GlyphId){
     ///     let mut generator = MsdfGenerator::new();
-    ///     let outline = match generator.read_glyph(SkrifaFontProvider::new(font), glyph_id) {
+    ///     let outline = match generator.read_glyph(&SkrifaOutlineProvider::new(font, glyph_id)) {
     ///         Ok(outline) => outline,
     ///         Err(error) => todo!("Handle error case"),
     ///     };
@@ -86,20 +86,19 @@ impl MsdfGenerator {
     /// data to compute the final distance field.
     /// Note that to reuse allocations, the instance of [`GlyphOutline`] contains a reference
     /// to this instance, so you must drop it first before using this instance to read another glyph.
-    pub fn read_glyph<'a, Provider: FontProvider>(
+    pub fn read_glyph<'a, Provider: OutlineProvider>(
         &'a mut self,
         provider: &Provider,
-        id: Provider::GlyphId,
     ) -> Result<GlyphOutline<'a>, ReadGlyphOutlineError<Provider::ReadFontError>> {
         self.cached_segment_vec.clear();
 
-        let em_size = provider.length_per_em(id.clone());
+        let em_size = provider.length_per_em();
 
         let mut collector = SegmentCollector::new(
             &mut self.cached_segment_vec,
             em_size * self.segment_split_at_deviation,
         );
-        let bound = provider.collect_outline(id, &mut collector)?;
+        let bound = provider.collect_outline(&mut collector)?;
         if self.cached_segment_vec.is_empty() {
             return Err(ReadGlyphOutlineError::EmptyGlyph);
         }

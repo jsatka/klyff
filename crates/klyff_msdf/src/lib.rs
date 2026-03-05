@@ -7,13 +7,13 @@ mod msdf;
 mod polygon_clipping;
 mod segment;
 
-pub use font::{FontProvider, ReadGlyphOutlineError};
+pub use font::{OutlineProvider, ReadGlyphOutlineError};
 pub use generator::{AtlasRegionSize, MsdfGenerator};
 pub use math_segment::Aabb;
 pub use msdf::median;
 pub use segment::SegmentCollector;
 
 #[cfg(feature = "skrifa")]
-pub use font::SkrifaFontProvider;
+pub use font::SkrifaOutlineProvider;
 #[cfg(feature = "skrifa")]
 pub use skrifa;

@@ -8,23 +8,16 @@ pub enum ReadGlyphOutlineError<Inner> {
 }
 
 /// Represents font data sources.
-pub trait FontProvider {
-    /// Identifier of a single glyph.
-    type GlyphId: Clone;
-
+pub trait OutlineProvider {
     /// Provider-specific error when font data can not be decoded.
     type ReadFontError;
 
     /// Get the length in font unit corresponding to 1 em.
-    ///
-    /// # Parameters
-    /// - `id`: Identifier of the glyph, may be used if this provider provides more than one font.
-    fn length_per_em(&self, id: Self::GlyphId) -> f32;
+    fn length_per_em(&self) -> f32;
 
     /// Collect the outline of a glyph.
     ///
     /// # Parameters
-    /// - `id`: Identifier of the glyph to collect the outline of.
     /// - `settings`: Outline settings.
     /// - `collector`: Outline segment collector. For each segment of the outline, call the
     ///   corresponding method of `collector`.
@@ -37,31 +30,29 @@ pub trait FontProvider {
     ///   should be rasterized instead, or any other error when reading font data.
     fn collect_outline<'collect>(
         &self,
-        id: Self::GlyphId,
         collector: &mut SegmentCollector<'collect>,
     ) -> Result<Aabb, ReadGlyphOutlineError<Self::ReadFontError>>;
 }
 
 #[cfg(feature = "skrifa")]
-pub struct SkrifaFontProvider<'a> {
+pub struct SkrifaOutlineProvider<'a> {
     font: skrifa::FontRef<'a>,
+    glyph_id: skrifa::GlyphId,
 }
 
 #[cfg(feature = "skrifa")]
-impl<'a> SkrifaFontProvider<'a> {
-    pub fn new(font: skrifa::FontRef<'a>) -> Self {
-        Self { font }
+impl<'a> SkrifaOutlineProvider<'a> {
+    pub fn new(font: skrifa::FontRef<'a>, glyph_id: skrifa::GlyphId) -> Self {
+        Self { font, glyph_id }
     }
 }
 
 #[cfg(feature = "skrifa")]
-impl<'a> FontProvider for SkrifaFontProvider<'a> {
-    type GlyphId = skrifa::GlyphId;
+impl<'a> OutlineProvider for SkrifaOutlineProvider<'a> {
     type ReadFontError = skrifa::outline::DrawError;
 
     fn collect_outline<'collect>(
         &self,
-        id: Self::GlyphId,
         collector: &mut SegmentCollector<'collect>,
     ) -> Result<Aabb, ReadGlyphOutlineError<Self::ReadFontError>> {
         use skrifa::{MetadataProvider, raw::TableProvider};
@@ -70,27 +61,27 @@ impl<'a> FontProvider for SkrifaFontProvider<'a> {
         let font = &self.font;
 
         let (Some(glyph), Some(bound)) = (
-            outlines.get(id),
+            outlines.get(self.glyph_id),
             font.glyph_metrics(
                 skrifa::prelude::Size::unscaled(),
                 skrifa::prelude::LocationRef::default(),
             )
-            .bounds(id),
+            .bounds(self.glyph_id),
         ) else {
             if let Ok(colr) = font.colr()
-                && (colr.v0_base_glyph(id).is_ok_and(|x| x.is_some())
-                    || colr.v1_base_glyph(id).is_ok_and(|x| x.is_some()))
+                && (colr.v0_base_glyph(self.glyph_id).is_ok_and(|x| x.is_some())
+                    || colr.v1_base_glyph(self.glyph_id).is_ok_and(|x| x.is_some()))
             {
                 return Err(ReadGlyphOutlineError::ShouldRasterize);
             }
             if let Ok(svg) = font.svg()
-                && svg.glyph_data(id).is_ok_and(|x| x.is_some())
+                && svg.glyph_data(self.glyph_id).is_ok_and(|x| x.is_some())
             {
                 return Err(ReadGlyphOutlineError::ShouldRasterize);
             }
             if font
                 .bitmap_strikes()
-                .glyph_for_size(skrifa::prelude::Size::unscaled(), id)
+                .glyph_for_size(skrifa::prelude::Size::unscaled(), self.glyph_id)
                 .is_some()
             {
                 return Err(ReadGlyphOutlineError::ShouldRasterize);
@@ -116,7 +107,7 @@ impl<'a> FontProvider for SkrifaFontProvider<'a> {
         ))
     }
 
-    fn length_per_em(&self, _id: Self::GlyphId) -> f32 {
+    fn length_per_em(&self) -> f32 {
         use skrifa::MetadataProvider;
 
         self.font

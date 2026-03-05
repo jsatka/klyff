@@ -2,7 +2,7 @@ mod compare;
 
 use compare::{LumaImageBuffer, compare_image};
 use image::GenericImage;
-use klyff_msdf::{AtlasRegionSize, FontProvider, MsdfGenerator, SkrifaFontProvider, median};
+use klyff_msdf::{AtlasRegionSize, MsdfGenerator, OutlineProvider, SkrifaOutlineProvider, median};
 use skrifa::MetadataProvider;
 
 pub fn compare_font_render(
@@ -13,12 +13,11 @@ pub fn compare_font_render(
     output: &std::path::Path,
 ) {
     let font_ref = skrifa::FontRef::new(font_data).expect("Can read font");
-    let skrifa_provider = SkrifaFontProvider::new(font_ref.clone());
-
     let glyph_id = font_ref
         .charmap()
         .map(character)
         .expect(&format!("{character} is not valid character in font"));
+    let skrifa_provider = SkrifaOutlineProvider::new(font_ref.clone(), glyph_id);
 
     const PPEM: f32 = 100.;
     const PADDING_X: usize = 10;
@@ -26,8 +25,8 @@ pub fn compare_font_render(
 
     let mut generator = MsdfGenerator::new();
 
-    let em_size = skrifa_provider.length_per_em(glyph_id);
-    let mut outline = match generator.read_glyph(&skrifa_provider, glyph_id) {
+    let em_size = skrifa_provider.length_per_em();
+    let mut outline = match generator.read_glyph(&skrifa_provider) {
         Ok(outline) => outline,
         Err(klyff_msdf::ReadGlyphOutlineError::EmptyGlyph)
         | Err(klyff_msdf::ReadGlyphOutlineError::ShouldRasterize) => {
