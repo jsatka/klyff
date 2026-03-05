@@ -16,7 +16,8 @@ glam = "0.31.0"
 skrifa = { version = "0.40.0", default-features = false, features = ["std"] }
 swash = { version = "0.2.6" }
 wgpu = { version = "27.0.1", default-features = false, features = ["std", "wgsl"] }
-geo-booleanop = "0.2.1"
+etagere = "0.2.15"
+lru = "0.16.3"
 
 proptest = "1.10.0"
 proptest-derive = "0.8.0"

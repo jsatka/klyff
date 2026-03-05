@@ -3,13 +3,12 @@ name = "klyff"
 version = "0.1.0"
 edition = "2024"
 
-[features]
-skrifa = ["dep:skrifa"]
-swash = ["dep:swash"]
-
 [dependencies]
+klyff_msdf = { path = "../klyff_msdf" }
 cosmic-text.workspace = true
 glam.workspace = true
 wgpu.workspace = true
-skrifa = { workspace = true, optional = true }
-swash = { workspace = true, optional = true }
+etagere.workspace = true
+lru.workspace = true
+skrifa.workspace = true
+swash.workspace = true

@@ -2,43 +2,8 @@ mod compare;
 
 use compare::{LumaImageBuffer, compare_image};
 use image::GenericImage;
-use klyff_msdf::{
-    FontProvider, GlyphRect, GlyphSize, MsdfGenerator, SkrifaFontProvider, TextureWriter, median,
-};
+use klyff_msdf::{AtlasRegionSize, FontProvider, MsdfGenerator, SkrifaFontProvider, median};
 use skrifa::MetadataProvider;
-
-pub struct MsdfTexture {
-    pub ppem: f32,
-    pub data: Vec<u8>,
-    pub rect: klyff_msdf::GlyphRect,
-}
-impl MsdfTexture {
-    pub fn clear(&mut self) {
-        self.data.clear();
-        self.rect = GlyphRect::default();
-    }
-}
-
-impl TextureWriter for MsdfTexture {
-    fn allocate_glyph(&mut self, size: GlyphSize) -> klyff_msdf::GlyphRect {
-        let width = (size.width_em() * self.ppem).round() as usize;
-        let height = (size.height_em() * self.ppem).round() as usize;
-        klyff_msdf::GlyphRect {
-            min_x: 0,
-            min_y: 0,
-            max_x: width + 20,
-            max_y: height + 20,
-            padding_x: 10,
-            padding_y: 10,
-            atlas_id: 0,
-        }
-    }
-
-    fn write_to_texture(&mut self, data: &[u8], rect: klyff_msdf::GlyphRect) {
-        self.data = data.to_vec();
-        self.rect = rect;
-    }
-}
 
 pub fn compare_font_render(
     name: &str,
@@ -56,70 +21,54 @@ pub fn compare_font_render(
         .expect(&format!("{character} is not valid character in font"));
 
     const PPEM: f32 = 100.;
+    const PADDING_X: usize = 10;
+    const PADDING_Y: usize = 10;
+
     let mut generator = MsdfGenerator::new();
 
-    let mut msdf_writer = MsdfTexture {
-        ppem: PPEM,
-        data: vec![],
-        rect: klyff_msdf::GlyphRect::default(),
-    };
-    let mut mtsdf_writer = MsdfTexture {
-        ppem: PPEM,
-        data: vec![],
-        rect: klyff_msdf::GlyphRect::default(),
-    };
-
-    msdf_writer.clear();
-    let em_size = skrifa_provider.length_per_em(glyph_id, &());
-    match generator.generate_msdf(&skrifa_provider, glyph_id, (), &mut msdf_writer) {
-        Ok(_) => {}
-        Err(klyff_msdf::ReadGlyphOutlineError::ShouldRasterize) => {}
+    let em_size = skrifa_provider.length_per_em(glyph_id);
+    let mut outline = match generator.read_glyph(&skrifa_provider, glyph_id) {
+        Ok(outline) => outline,
+        Err(klyff_msdf::ReadGlyphOutlineError::EmptyGlyph)
+        | Err(klyff_msdf::ReadGlyphOutlineError::ShouldRasterize) => {
+            return;
+        }
         Err(klyff_msdf::ReadGlyphOutlineError::NotFound) => {
             panic!("Glyph not found for {glyph_id}");
         }
         Err(klyff_msdf::ReadGlyphOutlineError::Other(e)) => {
             panic!("Error encountered with glyph {glyph_id}: {e}");
         }
-    }
-    mtsdf_writer.clear();
-    match generator.generate_mtsdf(&skrifa_provider, glyph_id, (), &mut mtsdf_writer) {
-        Ok(_) => {}
-        Err(klyff_msdf::ReadGlyphOutlineError::ShouldRasterize) => {}
-        Err(klyff_msdf::ReadGlyphOutlineError::NotFound) => {
-            panic!("Glyph not found for {glyph_id}");
-        }
-        Err(klyff_msdf::ReadGlyphOutlineError::Other(e)) => {
-            panic!("Error encountered with glyph {glyph_id}: {e}");
-        }
-    }
+    };
+    let size = AtlasRegionSize {
+        width: (outline.width_em() * PPEM).round() as usize + PADDING_X * 2,
+        height: (outline.height_em() * PPEM).round() as usize + PADDING_Y * 2,
+        padding_x: PADDING_X,
+        padding_y: PADDING_Y,
+    };
+    let width = size.width;
+    let height = size.height;
+    let inner_width = size.width - size.padding_x * 2;
+    let inner_height = size.height - size.padding_y * 2;
 
-    let rect = msdf_writer.rect;
-    let width = rect.max_x - rect.min_x;
-    let height = rect.max_y - rect.min_y;
-    let inner_width = width - rect.padding_x * 2;
-    let inner_height = height - rect.padding_y * 2;
-
-    let msdf_source_image = image::RgbImage::from_raw(
-        width as u32,
-        height as u32,
-        std::mem::take(&mut msdf_writer.data),
-    )
-    .expect("Valid image data");
+    let msdf_bytes = outline.generate_msdf(size);
+    let msdf_source_image =
+        image::RgbImage::from_raw(width as u32, height as u32, msdf_bytes.to_vec())
+            .expect("Valid image data");
     assert_ne!(msdf_source_image.width(), 0);
     assert_ne!(msdf_source_image.height(), 0);
-    let mtsdf_source_image = image::RgbaImage::from_raw(
-        width as u32,
-        height as u32,
-        std::mem::take(&mut mtsdf_writer.data),
-    )
-    .expect("Valid image data");
+
+    let mtsdf_bytes = outline.generate_mtsdf(size);
+    let mtsdf_source_image =
+        image::RgbaImage::from_raw(width as u32, height as u32, mtsdf_bytes.to_vec())
+            .expect("Valid image data");
     assert_ne!(mtsdf_source_image.width(), 0);
     assert_ne!(mtsdf_source_image.height(), 0);
 
     let msdf_content = {
         let mut data = vec![0; inner_width * inner_height];
-        for (j, y) in (rect.min_y + rect.padding_y..rect.max_y - rect.padding_y).enumerate() {
-            for (i, x) in (rect.min_x + rect.padding_x..rect.max_x - rect.padding_x).enumerate() {
+        for (j, y) in (size.padding_y..size.height - size.padding_y).enumerate() {
+            for (i, x) in (size.padding_x..size.width - size.padding_x).enumerate() {
                 let [r, g, b] = image::imageops::sample_bilinear(
                     &msdf_source_image,
                     (x as f32 + 0.5) / (width as f32),
@@ -138,8 +87,8 @@ pub fn compare_font_render(
     let (mtsdf_pseudo_content, mtsdf_true_content) = {
         let mut pseudo = vec![0; inner_width * inner_height];
         let mut true_dist = vec![0; inner_width * inner_height];
-        for (j, y) in (rect.min_y + rect.padding_y..rect.max_y - rect.padding_y).enumerate() {
-            for (i, x) in (rect.min_x + rect.padding_x..rect.max_x - rect.padding_x).enumerate() {
+        for (j, y) in (size.padding_y..size.height - size.padding_y).enumerate() {
+            for (i, x) in (size.padding_x..size.width - size.padding_x).enumerate() {
                 let [r, g, b, a] = image::imageops::sample_bilinear(
                     &mtsdf_source_image,
                     (x as f32 + 0.5) / (width as f32),
