@@ -20,7 +20,7 @@ use glam::Vec2;
 ///
 /// # Returns
 /// - Pseudo distance in R, G, B color channels.
-pub(crate) fn msdf_bvh(pos: Vec2, segs: &[Segment], nodes: &[BvhNode], em_size: f32) -> [u8; 3] {
+pub(crate) fn msdf_bvh(pos: Vec2, segs: &[Segment], nodes: &[BvhNode], em_size: f32) -> [f32; 3] {
     let (_, best_seg) = bvh_find_closest_seg(pos, segs, nodes);
     let mut result = [0.; 3];
     let mut best_segs = [0; 3];
@@ -34,9 +34,9 @@ pub(crate) fn msdf_bvh(pos: Vec2, segs: &[Segment], nodes: &[BvhNode], em_size: 
     }
 
     [
-        transform(result[0], em_size),
-        transform(result[1], em_size),
-        transform(result[2], em_size),
+        norm_dist(result[0], em_size),
+        norm_dist(result[1], em_size),
+        norm_dist(result[2], em_size),
     ]
 }
 
@@ -83,14 +83,12 @@ pub(crate) fn mtsdf_bvh(pos: Vec2, segs: &[Segment], nodes: &[BvhNode], em_size:
         closest_distance = 0.;
     }
 
-    let xd = [
-        transform(result[0], em_size),
-        transform(result[1], em_size),
-        transform(result[2], em_size),
-        transform(closest_distance, em_size),
-    ];
-
-    xd
+    [
+        (norm_dist(result[0], em_size) * 255.) as u8,
+        (norm_dist(result[1], em_size) * 255.) as u8,
+        (norm_dist(result[2], em_size) * 255.) as u8,
+        (norm_dist(closest_distance, em_size) * 255.) as u8,
+    ]
 }
 
 /// Correct collisions that cause visual artifacts (Chlumsky's paper, chapter 4.4.3).
@@ -161,6 +159,6 @@ pub fn median(r: u8, g: u8, b: u8) -> u8 {
 }
 
 #[inline]
-fn transform(dist: f32, em_size: f32) -> u8 {
-    ((dist / (em_size * 0.25) + 0.5).clamp(0., 1.) * 255.) as u8
+fn norm_dist(dist: f32, em_size: f32) -> f32 {
+    (dist / (em_size * 0.25) + 0.5).clamp(0., 1.)
 }

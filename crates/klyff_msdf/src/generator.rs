@@ -59,7 +59,7 @@ impl MsdfGenerator {
     /// ```rust,no_run
     /// # #[cfg(feature = "skrifa")]
     /// # {
-    /// use klyff_msdf::{GlyphOutline, MsdfGenerator};
+    /// use klyff_msdf::{MsdfGenerator, AtlasRegionSize};
     /// use klyff_msdf::SkrifaOutlineProvider;
     /// use klyff_msdf::skrifa::{FontRef, GlyphId};
     ///
@@ -71,7 +71,7 @@ impl MsdfGenerator {
     ///     };
     ///
     ///     let size: AtlasRegionSize = todo!("Allocate a region in your texture atlas");
-    ///     let bytes = outline.generate_msdf(size);
+    ///     let bytes = outline.generate_mtsdf(size);
     ///     todo!("Write the bytes to your texture atlas");
     /// }
     /// # }
@@ -172,15 +172,20 @@ impl<'a> GlyphOutline<'a> {
 
     /// Generate MSDF for the glyph.
     ///
+    /// # Remarks
+    ///
+    ///
     /// # Parameters
     /// - `size`: Specifies size and padding of the atlas region this glyph belongs to.
+    /// - `msdf_pixel_type`: Format of each pixel. For uploading to GPU, use
+    /// [`MsdfPixelFormat::Rgba8`].
     ///
     /// # Returns
     /// The raw bytes data in row-major, RGB format (indexed by `(x + y * width) * 3`).
-    pub fn generate_msdf(&mut self, size: AtlasRegionSize) -> &[u8] {
+    pub fn generate_msdf(&mut self, size: AtlasRegionSize, pixel_format: MsdfPixelFormat) -> &[u8] {
         self.generator
             .cached_color
-            .resize(size.width * size.height * 3, 0);
+            .resize(size.width * size.height * pixel_format.bytes_per_pixel(), 0);
         self.generator.cached_color.fill(0);
 
         let bound = self.bound;
@@ -194,17 +199,22 @@ impl<'a> GlyphOutline<'a> {
                     / (size.height - size.padding_y * 2) as f32;
                 let ybound = bound.min.y + bound_size.y * yt;
                 let pos = glam::vec2(xbound, ybound);
-                let color = msdf_bvh(
+                let dists = msdf_bvh(
                     pos,
                     &self.generator.cached_segment_vec,
                     &self.generator.cached_nodes,
                     self.em_size,
                 );
 
-                let offset = ((size.height - y - 1) * size.width + x) * 3;
-                self.generator.cached_color[offset] = color[0];
-                self.generator.cached_color[offset + 1] = color[1];
-                self.generator.cached_color[offset + 2] = color[2];
+                let offset =
+                    ((size.height - y - 1) * size.width + x) * pixel_format.bytes_per_pixel();
+                pixel_format.write(
+                    &mut self.generator.cached_color,
+                    offset,
+                    dists[0],
+                    dists[1],
+                    dists[2],
+                );
             }
         }
 
@@ -255,5 +265,42 @@ impl<'a> GlyphOutline<'a> {
         collision_correct(&mut self.generator.cached_color, size.width, size.height, 4);
 
         &self.generator.cached_color
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum MsdfPixelFormat {
+    /// 32 bits per pixel, RGBA format, with unused alpha channel.
+    /// Useful for directly uploading to GPU.
+    #[default]
+    Rgba8,
+    /// 24 bits per pixel, 8 bits for RGB channels.
+    /// Useful for outputting to images.
+    PackedRgb8,
+    // TODO: Consider suppporting other formats like Rgb10a2, Rg11b10 or Rgb9e5.
+}
+
+impl MsdfPixelFormat {
+    pub fn bytes_per_pixel(&self) -> usize {
+        match self {
+            MsdfPixelFormat::Rgba8 => 4,
+            MsdfPixelFormat::PackedRgb8 => 3,
+        }
+    }
+
+    pub fn write(&self, bytes: &mut [u8], offset_bytes: usize, vr: f32, vg: f32, vb: f32) {
+        match self {
+            MsdfPixelFormat::Rgba8 => {
+                bytes[offset_bytes] = (vr * 255.) as u8;
+                bytes[offset_bytes + 1] = (vg * 255.) as u8;
+                bytes[offset_bytes + 2] = (vb * 255.) as u8;
+                bytes[offset_bytes + 3] = 0;
+            }
+            MsdfPixelFormat::PackedRgb8 => {
+                bytes[offset_bytes] = (vr * 255.) as u8;
+                bytes[offset_bytes + 1] = (vg * 255.) as u8;
+                bytes[offset_bytes + 2] = (vb * 255.) as u8;
+            }
+        }
     }
 }

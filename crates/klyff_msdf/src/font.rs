@@ -1,11 +1,29 @@
 use crate::{Aabb, SegmentCollector};
 
+#[derive(Debug, Clone)]
 pub enum ReadGlyphOutlineError<Inner> {
     NotFound,
     ShouldRasterize,
     EmptyGlyph,
     Other(Inner),
 }
+
+impl<Inner: std::fmt::Display> std::fmt::Display for ReadGlyphOutlineError<Inner> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ReadGlyphOutlineError::NotFound => write!(f, "Requested glyph was not found in font."),
+            ReadGlyphOutlineError::ShouldRasterize => {
+                write!(
+                    f,
+                    "Requested glyph can not be rendered with signed distance field."
+                )
+            }
+            ReadGlyphOutlineError::EmptyGlyph => write!(f, "Requested glyph is empty."),
+            ReadGlyphOutlineError::Other(e) => e.fmt(f),
+        }
+    }
+}
+impl<Inner: std::error::Error> std::error::Error for ReadGlyphOutlineError<Inner> {}
 
 /// Represents font data sources.
 pub trait OutlineProvider {

@@ -50,7 +50,7 @@ pub fn compare_font_render(
     let inner_width = size.width - size.padding_x * 2;
     let inner_height = size.height - size.padding_y * 2;
 
-    let msdf_bytes = outline.generate_msdf(size);
+    let msdf_bytes = outline.generate_msdf(size, klyff_msdf::MsdfPixelFormat::PackedRgb8);
     let msdf_source_image =
         image::RgbImage::from_raw(width as u32, height as u32, msdf_bytes.to_vec())
             .expect("Valid image data");

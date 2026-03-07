@@ -1,0 +1,586 @@
+use std::collections::HashSet;
+
+use klyff_msdf::MsdfGenerator;
+
+use crate::{FontId, cache::Cache};
+
+/// Dynamic texture atlas that contains computed glyph bitmaps or distance fields.
+///
+/// Each glyph is stored either a distance field, or rasterized bitmap in the atlas.
+pub struct TextureAtlas {
+    texture: wgpu::Texture,
+    sampler: wgpu::Sampler,
+    allocators: Vec<etagere::BucketedAtlasAllocator>,
+    cache: Cache<GlyphKeyOptionalSize, (AtlasRegion, etagere::AllocId)>,
+    empty_glyphs: HashSet<(FontId, skrifa::GlyphId)>,
+
+    current_size: wgpu::Extent3d,
+    max_size: wgpu::Extent3d,
+    ppem: f32,
+    padding_x: usize,
+    padding_y: usize,
+    allow_grow: bool,
+    retain_glyphs_frame_duration: u64,
+}
+const DEFAULT_PPEM: f32 = 50.;
+const DEFAULT_PADDING: usize = 5;
+const MIN_TEXTURE_SIZE: u32 = 256;
+
+/// Size of [`TextureAtlas`].
+///
+/// The size can either be one single layer with arbitrary size, or multiple layer, each with
+/// maximum allowed texture size by the device.
+pub enum AtlasSize {
+    FirstLayer { width: u32, height: u32 },
+    MaxLayerSize { layer_count: u32 },
+}
+
+/// The cached glyph info, directing how to render the glyph.
+#[derive(Default, Debug, Clone, Copy)]
+pub(crate) enum CachedGlyph {
+    /// Contains nothing, no need to render at all.
+    #[default]
+    EmptyGlyph,
+    /// Glyph was rasterzied as colored bitmaps.
+    Rasterized(AtlasRegion),
+    /// Glyph has a distance field.
+    DistanceField(AtlasRegion),
+}
+
+/// Descriptor for how to initialize a [`TextureAtlas`].
+#[non_exhaustive]
+pub struct TextureAtlasDescriptor {
+    /// Initial size of the atlas. Will be clamped to maximum allowed texture size by the device.
+    pub initial_size: AtlasSize,
+    /// Maximum size the atlas can grow to. Will be clamped to maximum texture size allowed by the device.
+    /// If set to None then the maximum size allowed by the device will be used.
+    pub max_size: Option<AtlasSize>,
+    /// Whether to allow growing the atlas.
+    pub allow_grow: bool,
+    /// The minimum number of frame to retain an unused glyph before it's removed from atlas.
+    /// Glyphs are only removed when the atlas runs out of space, this configuration guarantees
+    /// all glyphs are alive for some duration.
+    pub retain_glyphs_frame_duration: u64,
+}
+impl Default for TextureAtlasDescriptor {
+    fn default() -> Self {
+        Self {
+            initial_size: AtlasSize::MaxLayerSize { layer_count: 1 },
+            max_size: None,
+            allow_grow: true,
+            retain_glyphs_frame_duration: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct AtlasRegion {
+    layer: u32,
+    min_x: u32,
+    min_y: u32,
+    width: u32,
+    height: u32,
+}
+
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
+pub(crate) struct GlyphKeyOptionalSize {
+    font: FontId,
+    font_size: Option<u32>,
+    id: skrifa::GlyphId,
+}
+
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
+pub(crate) struct GlyphKey {
+    font: FontId,
+    font_size: u32,
+    id: skrifa::GlyphId,
+}
+
+pub(crate) trait FontLookup {
+    fn get_font_data(&self, id: FontId) -> skrifa::FontRef<'_>;
+}
+
+impl TextureAtlas {
+    pub fn new(device: &wgpu::Device, descriptor: TextureAtlasDescriptor) -> Self {
+        let max_size = device.limits().max_texture_dimension_2d;
+        let max_layer_count = device.limits().max_texture_array_layers;
+        let size = match descriptor.initial_size {
+            AtlasSize::FirstLayer { width, height } => wgpu::Extent3d {
+                width: width.clamp(MIN_TEXTURE_SIZE, max_size),
+                height: height.clamp(MIN_TEXTURE_SIZE, max_size),
+                depth_or_array_layers: 1,
+            },
+            AtlasSize::MaxLayerSize { layer_count } => wgpu::Extent3d {
+                width: max_size,
+                height: max_size,
+                depth_or_array_layers: layer_count.clamp(1, max_layer_count),
+            },
+        };
+        let allocators = (0..size.depth_or_array_layers)
+            .map(|_| {
+                etagere::BucketedAtlasAllocator::new(etagere::size2(
+                    size.width as i32,
+                    size.height as i32,
+                ))
+            })
+            .collect();
+
+        let mut usage = wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING;
+        if descriptor.allow_grow {
+            usage |= wgpu::TextureUsages::COPY_SRC;
+        }
+        let (texture, sampler) = create_texture(device, size, usage);
+
+        let max_size = descriptor
+            .max_size
+            .map(|s| match s {
+                AtlasSize::FirstLayer { width, height } => wgpu::Extent3d {
+                    width: width.clamp(MIN_TEXTURE_SIZE, max_size),
+                    height: height.clamp(MIN_TEXTURE_SIZE, max_size),
+                    depth_or_array_layers: 1,
+                },
+                AtlasSize::MaxLayerSize { layer_count } => wgpu::Extent3d {
+                    width: max_size,
+                    height: max_size,
+                    depth_or_array_layers: layer_count.clamp(1, max_layer_count),
+                },
+            })
+            .unwrap_or(wgpu::Extent3d {
+                width: max_size,
+                height: max_size,
+                depth_or_array_layers: max_layer_count,
+            });
+
+        Self {
+            texture,
+            sampler,
+            allocators,
+            empty_glyphs: Default::default(),
+            cache: Cache::new(),
+            current_size: size,
+            max_size,
+            ppem: DEFAULT_PPEM,
+            padding_x: DEFAULT_PADDING,
+            padding_y: DEFAULT_PADDING,
+            allow_grow: descriptor.allow_grow,
+            retain_glyphs_frame_duration: descriptor.retain_glyphs_frame_duration,
+        }
+    }
+
+    pub fn start_of_frame(&mut self) {
+        self.cache.new_tick();
+    }
+
+    pub fn retrieve_or_generate_glyph(
+        &mut self,
+        key: GlyphKey,
+        font_data: skrifa::FontRef<'_>,
+        generator: &mut MsdfGenerator,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> Result<CachedGlyph, WriteGlyphError> {
+        if self.empty_glyphs.contains(&(key.font, key.id)) {
+            return Ok(CachedGlyph::EmptyGlyph);
+        }
+
+        let sized_key = GlyphKeyOptionalSize {
+            font_size: Some(key.font_size),
+            font: key.font,
+            id: key.id,
+        };
+        let unsized_key = GlyphKeyOptionalSize {
+            font_size: None,
+            font: key.font,
+            id: key.id,
+        };
+
+        if let Some((region, _)) = self.cache.get(&unsized_key) {
+            return Ok(CachedGlyph::DistanceField(*region));
+        }
+        if let Some((region, _)) = self.cache.get(&sized_key) {
+            return Ok(CachedGlyph::Rasterized(*region));
+        }
+
+        match generator.read_glyph(&klyff_msdf::SkrifaOutlineProvider::new(
+            font_data.clone(),
+            key.id,
+        )) {
+            Ok(mut outline) => {
+                let width = (outline.width_em() * self.ppem).round() as usize;
+                let height = (outline.height_em() * self.ppem).round() as usize;
+
+                let (region, alloc_id) = self
+                    .try_allocate(device, encoder, width, height)
+                    .ok_or_else(|| WriteGlyphError::OutOfAtlasSpace)?;
+                self.cache.insert(unsized_key, (region, alloc_id));
+
+                let bytes = outline.generate_mtsdf(klyff_msdf::AtlasRegionSize {
+                    width,
+                    height,
+                    padding_x: self.padding_x,
+                    padding_y: self.padding_y,
+                });
+
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d {
+                            x: region.min_x as u32,
+                            y: region.min_y as u32,
+                            z: region.layer,
+                        },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    bytes,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(width as u32 * 4),
+                        rows_per_image: Some(height as u32),
+                    },
+                    wgpu::Extent3d {
+                        width: width as u32,
+                        height: height as u32,
+                        depth_or_array_layers: 1,
+                    },
+                );
+
+                Ok(CachedGlyph::DistanceField(region))
+            }
+            Err(klyff_msdf::ReadGlyphOutlineError::ShouldRasterize) => {
+                let mut context = swash::scale::ScaleContext::new();
+                let Some(image) = context
+                    .builder(
+                        swash::FontRef::from_index(font_data.data().as_bytes(), 0)
+                            .expect("Valid skrifa font data should mean valid swash font data"),
+                    )
+                    .size(key.font_size as f32 / 10.)
+                    .build()
+                    .scale_color_bitmap(key.id.to_u32() as u16, swash::scale::StrikeWith::BestFit)
+                else {
+                    log::warn!("Glyph {key:?} can not be rasterized.");
+                    self.empty_glyphs.insert((key.font, key.id));
+                    return Ok(CachedGlyph::EmptyGlyph);
+                };
+                let width = image.placement.width as usize;
+                let height = image.placement.height as usize;
+
+                let (region, alloc_id) = self
+                    .try_allocate(device, encoder, width, height)
+                    .ok_or_else(|| WriteGlyphError::OutOfAtlasSpace)?;
+                self.cache.insert(unsized_key, (region, alloc_id));
+
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d {
+                            x: region.min_x as u32,
+                            y: region.min_y as u32,
+                            z: region.layer,
+                        },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    &image.data,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(width as u32 * 4),
+                        rows_per_image: Some(height as u32),
+                    },
+                    wgpu::Extent3d {
+                        width: width as u32,
+                        height: height as u32,
+                        depth_or_array_layers: 1,
+                    },
+                );
+
+                Ok(CachedGlyph::DistanceField(region))
+            }
+            Err(klyff_msdf::ReadGlyphOutlineError::NotFound) => {
+                log::warn!("Glyph {key:?} is not found in font");
+                self.empty_glyphs.insert((key.font, key.id));
+                Ok(CachedGlyph::EmptyGlyph)
+            }
+            Err(klyff_msdf::ReadGlyphOutlineError::EmptyGlyph) => {
+                self.empty_glyphs.insert((key.font, key.id));
+                Ok(CachedGlyph::EmptyGlyph)
+            }
+            Err(klyff_msdf::ReadGlyphOutlineError::Other(e)) => {
+                Err(WriteGlyphError::GetOutlineError(e))
+            }
+        }
+    }
+
+    fn try_allocate(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        width: usize,
+        height: usize,
+    ) -> Option<(AtlasRegion, etagere::AllocId)> {
+        loop {
+            for (layer, allocator) in self.allocators.iter_mut().enumerate() {
+                if let Some(allocation) =
+                    allocator.allocate(etagere::size2(width as i32, height as i32))
+                {
+                    return Some((
+                        AtlasRegion {
+                            layer: layer as u32,
+                            min_x: allocation.rectangle.min.x as u32,
+                            min_y: allocation.rectangle.min.y as u32,
+                            width: allocation.rectangle.width() as u32,
+                            height: allocation.rectangle.height() as u32,
+                        },
+                        allocation.id,
+                    ));
+                }
+            }
+
+            let current_tick = self.cache.current_tick();
+            let removable_lru = self
+                .cache
+                .peek_lru()
+                .and_then(|(lru_key, lru_glyph, lru_tick)| {
+                    (lru_tick + self.retain_glyphs_frame_duration < current_tick)
+                        .then_some((*lru_key, *lru_glyph))
+                });
+
+            if let Some((lru_key, (region, id))) = removable_lru {
+                self.cache.remove(&lru_key);
+                self.allocators[region.layer as usize].deallocate(id);
+            } else if !self.allow_grow || self.current_size == self.max_size {
+                return None;
+            } else {
+                let usage = self.texture.usage();
+                self.current_size = grow_size(self.current_size, self.max_size);
+                let (new_texture, new_sampler) = create_texture(device, self.current_size, usage);
+
+                encoder.copy_texture_to_texture(
+                    self.texture.as_image_copy(),
+                    new_texture.as_image_copy(),
+                    self.texture.size(),
+                );
+
+                self.texture = new_texture;
+                self.sampler = new_sampler;
+                for allocator in self.allocators.iter_mut() {
+                    allocator.grow(etagere::size2(
+                        self.current_size.width as i32,
+                        self.current_size.height as i32,
+                    ));
+                }
+            }
+        }
+    }
+}
+
+fn grow_size(size: wgpu::Extent3d, max_size: wgpu::Extent3d) -> wgpu::Extent3d {
+    if size.depth_or_array_layers > 1
+        || (size.width == max_size.width && size.height == max_size.height)
+    {
+        wgpu::Extent3d {
+            depth_or_array_layers: (size.depth_or_array_layers + 1)
+                .min(max_size.depth_or_array_layers),
+            ..max_size
+        }
+    } else {
+        let width = 1 << (f32::log2(size.width as f32).round() as u64 + 1);
+        let height = 1 << (f32::log2(size.height as f32).round() as u64 + 1);
+        wgpu::Extent3d {
+            width: width.min(max_size.width),
+            height: height.min(max_size.height),
+            depth_or_array_layers: 1,
+        }
+    }
+}
+
+fn create_texture(
+    device: &wgpu::Device,
+    size: wgpu::Extent3d,
+    usage: wgpu::TextureUsages,
+) -> (wgpu::Texture, wgpu::Sampler) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Klyff atlas"),
+        size,
+        mip_level_count: 0,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage,
+        view_formats: &[wgpu::TextureFormat::Rgba8Unorm],
+    });
+
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("Klyff atlas sampler"),
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        address_mode_w: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
+    (texture, sampler)
+}
+
+pub(crate) enum WriteGlyphError {
+    OutOfAtlasSpace,
+    GetOutlineError(skrifa::outline::DrawError),
+}
+
+#[cfg(test)]
+mod test {
+    use super::grow_size;
+
+    #[test]
+    fn grow_width_and_height() {
+        assert_eq!(
+            grow_size(
+                wgpu::Extent3d {
+                    width: 512,
+                    height: 512,
+                    depth_or_array_layers: 1
+                },
+                wgpu::Extent3d {
+                    width: 2048,
+                    height: 2048,
+                    depth_or_array_layers: 128
+                }
+            ),
+            wgpu::Extent3d {
+                width: 1024,
+                height: 1024,
+                depth_or_array_layers: 1
+            }
+        );
+
+        assert_eq!(
+            grow_size(
+                wgpu::Extent3d {
+                    width: 450,
+                    height: 450,
+                    depth_or_array_layers: 1
+                },
+                wgpu::Extent3d {
+                    width: 2048,
+                    height: 2048,
+                    depth_or_array_layers: 128
+                }
+            ),
+            wgpu::Extent3d {
+                width: 1024,
+                height: 1024,
+                depth_or_array_layers: 1
+            }
+        );
+
+        assert_eq!(
+            grow_size(
+                wgpu::Extent3d {
+                    width: 600,
+                    height: 600,
+                    depth_or_array_layers: 1
+                },
+                wgpu::Extent3d {
+                    width: 2048,
+                    height: 2048,
+                    depth_or_array_layers: 128
+                }
+            ),
+            wgpu::Extent3d {
+                width: 1024,
+                height: 1024,
+                depth_or_array_layers: 1
+            }
+        );
+    }
+
+    #[test]
+    fn grow_to_two_layers() {
+        assert_eq!(
+            grow_size(
+                wgpu::Extent3d {
+                    width: 2048,
+                    height: 2048,
+                    depth_or_array_layers: 1
+                },
+                wgpu::Extent3d {
+                    width: 2048,
+                    height: 2048,
+                    depth_or_array_layers: 128
+                }
+            ),
+            wgpu::Extent3d {
+                width: 2048,
+                height: 2048,
+                depth_or_array_layers: 2
+            }
+        );
+    }
+
+    #[test]
+    fn clamped_to_max_size() {
+        assert_eq!(
+            grow_size(
+                wgpu::Extent3d {
+                    width: 1040,
+                    height: 1040,
+                    depth_or_array_layers: 1
+                },
+                wgpu::Extent3d {
+                    width: 2048,
+                    height: 2048,
+                    depth_or_array_layers: 128
+                }
+            ),
+            wgpu::Extent3d {
+                width: 2048,
+                height: 2048,
+                depth_or_array_layers: 1
+            }
+        );
+
+        assert_eq!(
+            grow_size(
+                wgpu::Extent3d {
+                    width: 2000,
+                    height: 2000,
+                    depth_or_array_layers: 1
+                },
+                wgpu::Extent3d {
+                    width: 2048,
+                    height: 2048,
+                    depth_or_array_layers: 128
+                }
+            ),
+            wgpu::Extent3d {
+                width: 2048,
+                height: 2048,
+                depth_or_array_layers: 1
+            }
+        );
+    }
+
+    #[test]
+    fn clamped_to_max_layer() {
+        assert_eq!(
+            grow_size(
+                wgpu::Extent3d {
+                    width: 2048,
+                    height: 2048,
+                    depth_or_array_layers: 128
+                },
+                wgpu::Extent3d {
+                    width: 2048,
+                    height: 2048,
+                    depth_or_array_layers: 128
+                },
+            ),
+            wgpu::Extent3d {
+                width: 2048,
+                height: 2048,
+                depth_or_array_layers: 128
+            },
+        );
+    }
+}

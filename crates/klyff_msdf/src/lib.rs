@@ -8,7 +8,7 @@ mod polygon_clipping;
 mod segment;
 
 pub use font::{OutlineProvider, ReadGlyphOutlineError};
-pub use generator::{AtlasRegionSize, MsdfGenerator};
+pub use generator::{AtlasRegionSize, MsdfGenerator, MsdfPixelFormat};
 pub use math_segment::Aabb;
 pub use msdf::median;
 pub use segment::SegmentCollector;
