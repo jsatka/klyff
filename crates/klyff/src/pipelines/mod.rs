@@ -18,19 +18,23 @@ pub struct RasterizedPipelineInput<'a> {
 /// Bind group layout indices:
 /// - 0: atlas texture array + sampler (see [`crate::TextureAtlas::bind_group_layout`])
 /// - 1: uniform buffer (viewport size)
-/// - 2: effect storage buffer (only present when `storage_buffer_layout` is `Some`)
+/// - 2: effect storage buffer, present if features isn't empty.
 pub(crate) fn msdf_pipeline(
     device: &wgpu::Device,
     input: MsdfPipelineInput<'_>,
     features: Features,
 ) -> wgpu::RenderPipeline {
+    let shader_code = preprocess(include_str!("msdf.wgsl"), features);
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("wgsl MSDF shader"),
+        source: wgpu::ShaderSource::Wgsl(shader_code.into()),
+    });
     create_pipeline(
         device,
         input.surface_format,
         input.atlas_bind_group_layout,
-        "fs_msdf",
         input.storage_buffer_layout,
-        features,
+        shader,
     )
 }
 
@@ -43,13 +47,13 @@ pub(crate) fn rasterized_pipeline(
     device: &wgpu::Device,
     input: RasterizedPipelineInput<'_>,
 ) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::include_wgsl!("rasterized.wgsl"));
     create_pipeline(
         device,
         input.surface_format,
         input.atlas_bind_group_layout,
-        "fs_rasterized",
         None,
-        Features::empty(),
+        shader,
     )
 }
 
@@ -57,14 +61,9 @@ fn create_pipeline(
     device: &wgpu::Device,
     surface_format: wgpu::TextureFormat,
     atlas_bind_group_layout: &wgpu::BindGroupLayout,
-    fragment_entry: &str,
     storage_buffer_layout: Option<&wgpu::BindGroupLayout>,
-    features: Features,
+    shader: wgpu::ShaderModule,
 ) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
-    // customize the shader.wgsl
-    // do we use wesl for this?
-
     let uniform_bind_group_layout =
         device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("klyff uniform bind group layout"),
@@ -92,9 +91,8 @@ fn create_pipeline(
         push_constant_ranges: &[],
     });
 
-    // Vertex layout matches `VertexData { uvw: Vec3, pos: Vec2 }`.
-    // When a storage buffer is present the pipeline expects `VertexDataWithStorage`,
-    // which appends a `storage_index: u32` at location 2.
+    // `VertexData { uvw: Vec3, pos: Vec2 }`.
+    // Appends a `storage_index: u32` at location 2 if it makes use of effects.
     let base_attributes = [
         wgpu::VertexAttribute {
             format: wgpu::VertexFormat::Float32x3,
@@ -149,7 +147,7 @@ fn create_pipeline(
         },
         fragment: Some(wgpu::FragmentState {
             module: &shader,
-            entry_point: Some(fragment_entry),
+            entry_point: Some("fs_main"),
             targets: &[Some(wgpu::ColorTargetState {
                 format: surface_format,
                 blend: Some(wgpu::BlendState::ALPHA_BLENDING),
@@ -171,4 +169,33 @@ fn create_pipeline(
         multiview: None,
         cache: None,
     })
+}
+
+pub fn preprocess(source: &str, features: Features) -> String {
+    let mut output = String::with_capacity(source.len());
+    let mut skip = false;
+
+    for line in source.lines() {
+        let trimmed = line.trim();
+
+        if let Some(rest) = trimmed.strip_prefix("//#ifdef ") {
+            skip = match rest.trim() {
+                "EFFECT_ON" => features.is_empty(),
+                "COLOR" => !features.contains(Features::COLOR),
+                "STROKE_OUT" => !features.contains(Features::STROKE_OUT),
+                "STROKE_IN" => !features.contains(Features::STROKE_IN),
+                "GLOW_OUT" => !features.contains(Features::GLOW_OUT),
+                "GLOW_IN" => !features.contains(Features::GLOW_IN),
+                "SHADOW" => !features.contains(Features::SHADOW),
+                _ => panic!("Unknown feature gate in wgsl code"),
+            };
+        } else if trimmed == "//#endif" {
+            skip = false;
+        } else if !skip {
+            output.push_str(line);
+            output.push('\n');
+        }
+    }
+
+    output
 }
