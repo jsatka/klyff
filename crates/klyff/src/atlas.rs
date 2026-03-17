@@ -167,6 +167,67 @@ impl TextureAtlas {
         }
     }
 
+    /// Returns the bind group layout that all atlas bind groups must conform to.
+    ///
+    /// Binding 0 — `texture_2d_array<f32>`: the atlas texture array.
+    /// Binding 1 — `sampler`: a filtering sampler for the atlas.
+    ///
+    /// This layout is the same regardless of atlas size and can therefore be
+    /// created once and shared across both rendering pipelines.
+    pub fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("klyff atlas bind group layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        })
+    }
+
+    /// Creates a bind group for the atlas's current texture and sampler.
+    ///
+    /// Must be called (and the result re-bound) whenever the atlas grows,
+    /// because growth replaces the underlying `wgpu::Texture` handle.
+    pub fn create_bind_group(
+        &self,
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+    ) -> wgpu::BindGroup {
+        let view = self.texture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("klyff atlas texture view"),
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("klyff atlas bind group"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        })
+    }
+
     pub fn start_of_frame(&mut self) {
         self.cache.new_tick();
     }

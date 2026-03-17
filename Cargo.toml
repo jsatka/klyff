@@ -12,12 +12,14 @@ rust-version = "1.91.0"
 
 [workspace.dependencies]
 cosmic-text = { version = "0.17.1", default-features = false, features = ["std", "sys-locale"] }
-glam = "0.31.0"
+glam = { version = "0.31.0", features = ["bytemuck"] }
 skrifa = { version = "0.40.0", default-features = false, features = ["std"] }
 swash = { version = "0.2.6" }
 wgpu = { version = "27.0.1", default-features = false, features = ["std", "wgsl"] }
 etagere = "0.2.15"
 log = "0.4.29"
+bytemuck = "1.25.0"
+bitflags = "2.11.0"
 
 proptest = "1.10.0"
 proptest-derive = "0.8.0"

@@ -12,3 +12,5 @@ etagere.workspace = true
 skrifa.workspace = true
 swash.workspace = true
 log.workspace = true
+bytemuck.workspace = true
+bitflags.workspace = true
