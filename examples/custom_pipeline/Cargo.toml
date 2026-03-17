@@ -1,0 +1,10 @@
+[package]
+name = "custom_pipeline"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+winit.workspace = true
+wgpu = { workspace = true, features = ["vulkan", "dx12"] }
+pollster.workspace = true
+log.workspace = true

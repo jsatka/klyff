@@ -2,6 +2,8 @@
 members = [
     "crates/klyff",
     "crates/klyff_msdf",
+    "examples/hello_world",
+    "examples/custom_pipeline",
 ]
 resolver = "2"
 
@@ -26,3 +28,5 @@ proptest-derive = "0.8.0"
 image = "0.25.9"
 
 xflags = "0.3.2"
+winit = "0.30"
+pollster = "0.3"
