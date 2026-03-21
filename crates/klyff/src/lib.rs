@@ -56,12 +56,15 @@ struct TextStyleKey {
 bitflags::bitflags! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct Features: u32 {
-        const COLOR = 1 >> 0;
-        const STROKE_OUT = 1 >> 1;
-        const STROKE_IN = 1 >> 2;
-        const GLOW_OUT = 1 >> 3;
-        const GLOW_IN = 1 >> 4;
-        const SHADOW = 1 >> 5;
+        const COLOR = 1 << 0;
+        const GRADIENT = 1 << 1;
+        const STROKE_OUT = 1 << 2;
+        const STROKE_OUT_GRADIENT = 1 << 3;
+        const STROKE_IN = 1 << 4;
+        const STROKE_IN_GRADIENT = 1 << 5;
+        const GLOW_OUT = 1 << 6;
+        const GLOW_IN = 1 << 7;
+        const SHADOW = 1 << 8;
     }
 }
 

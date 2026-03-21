@@ -180,10 +180,17 @@ pub fn preprocess(source: &str, features: Features) -> String {
 
         if let Some(rest) = trimmed.strip_prefix("//#ifdef ") {
             skip = match rest.trim() {
-                "EFFECT_ON" => features.is_empty(),
-                "COLOR" => !features.contains(Features::COLOR),
-                "STROKE_OUT" => !features.contains(Features::STROKE_OUT),
-                "STROKE_IN" => !features.contains(Features::STROKE_IN),
+                "ANY" => features.is_empty(),
+                "COLOR" => !features.intersects(Features::COLOR | Features::GRADIENT),
+                "GRADIENT" => !features.contains(Features::GRADIENT),
+                "STROKE_OUT" => {
+                    !features.intersects(Features::STROKE_OUT | Features::STROKE_OUT_GRADIENT)
+                }
+                "STROKE_OUT_GRADIENT" => !features.contains(Features::STROKE_OUT_GRADIENT),
+                "STROKE_IN" => {
+                    !features.intersects(Features::STROKE_IN | Features::STROKE_IN_GRADIENT)
+                }
+                "STROKE_IN_GRADIENT" => !features.contains(Features::STROKE_IN_GRADIENT),
                 "GLOW_OUT" => !features.contains(Features::GLOW_OUT),
                 "GLOW_IN" => !features.contains(Features::GLOW_IN),
                 "SHADOW" => !features.contains(Features::SHADOW),
