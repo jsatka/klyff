@@ -22,7 +22,7 @@ pub struct TextureAtlas {
     allow_grow: bool,
     retain_glyphs_frame_duration: u64,
 }
-const DEFAULT_PPEM: f32 = 50.;
+pub(crate) const DEFAULT_PPEM: f32 = 50.;
 const DEFAULT_PADDING: usize = 5;
 const MIN_TEXTURE_SIZE: u32 = 256;
 
@@ -80,6 +80,8 @@ pub(crate) struct AtlasRegion {
     pub(crate) min_y: f32,
     pub(crate) width: f32,
     pub(crate) height: f32,
+    pub(crate) width_pixel: u32,
+    pub(crate) height_pixel: u32,
 }
 
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
@@ -394,6 +396,8 @@ impl TextureAtlas {
                             min_y: allocation.rectangle.min.y as f32 / layer_height,
                             width: allocation.rectangle.width() as f32 / layer_width,
                             height: allocation.rectangle.height() as f32 / layer_height,
+                            width_pixel: allocation.rectangle.width() as u32,
+                            height_pixel: allocation.rectangle.height() as u32,
                         },
                         allocation.id,
                     ));

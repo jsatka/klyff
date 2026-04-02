@@ -36,7 +36,7 @@ pub struct Rect {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Color(glam::Vec4);
+pub struct Color(pub glam::Vec4);
 
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 pub struct FontId {}
