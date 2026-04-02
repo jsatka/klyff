@@ -75,11 +75,11 @@ impl Default for TextureAtlasDescriptor {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct AtlasRegion {
-    layer: u32,
-    min_x: u32,
-    min_y: u32,
-    width: u32,
-    height: u32,
+    pub(crate) layer: u32,
+    pub(crate) min_x: f32,
+    pub(crate) min_y: f32,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
 }
 
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
@@ -91,9 +91,9 @@ pub(crate) struct GlyphKeyOptionalSize {
 
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 pub(crate) struct GlyphKey {
-    font: FontId,
-    font_size: u32,
-    id: skrifa::GlyphId,
+    pub(crate) font: FontId,
+    pub(crate) font_size: u32,
+    pub(crate) id: skrifa::GlyphId,
 }
 
 pub(crate) trait FontLookup {
@@ -385,13 +385,15 @@ impl TextureAtlas {
                 if let Some(allocation) =
                     allocator.allocate(etagere::size2(width as i32, height as i32))
                 {
+                    let layer_width = allocator.size().width as f32;
+                    let layer_height = allocator.size().height as f32;
                     return Some((
                         AtlasRegion {
                             layer: layer as u32,
-                            min_x: allocation.rectangle.min.x as u32,
-                            min_y: allocation.rectangle.min.y as u32,
-                            width: allocation.rectangle.width() as u32,
-                            height: allocation.rectangle.height() as u32,
+                            min_x: allocation.rectangle.min.x as f32 / layer_width,
+                            min_y: allocation.rectangle.min.y as f32 / layer_height,
+                            width: allocation.rectangle.width() as f32 / layer_width,
+                            height: allocation.rectangle.height() as f32 / layer_height,
                         },
                         allocation.id,
                     ));
@@ -484,10 +486,23 @@ fn create_texture(
     (texture, sampler)
 }
 
+#[derive(Debug)]
 pub(crate) enum WriteGlyphError {
     OutOfAtlasSpace,
     GetOutlineError(skrifa::outline::DrawError),
 }
+
+impl std::fmt::Display for WriteGlyphError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            WriteGlyphError::OutOfAtlasSpace => write!(f, "Atlas has ran out of space"),
+            WriteGlyphError::GetOutlineError(draw_error) => {
+                write!(f, "Could not read outline of glyph: {draw_error}")
+            }
+        }
+    }
+}
+impl std::error::Error for WriteGlyphError {}
 
 #[cfg(test)]
 mod test {

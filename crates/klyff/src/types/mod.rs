@@ -1,40 +1,41 @@
 mod style;
-pub use style::{Glow, Outline, Shadow};
+pub use style::{Glow, Gradient, Outline, Shadow};
 
 pub struct Text {
-    pub text: cosmic_text::Buffer,
+    pub text_buffer: cosmic_text::Buffer,
     pub region: Rect,
+    pub scale: f32,
     pub style: TextStyle,
+    pub per_glyph_effect: Option<GlyphMap>,
 }
 
 pub struct TextStyle {
-    font: FontId,
-    color: Color,
-    outline: Outline,
-    glow: Glow,
-    shadow: Shadow,
-    per_glyph_effect: GlyphMap,
+    pub font: FontId,
+    pub color: Color,
+    pub gradient: Gradient,
+    pub stroke_out: Outline,
+    pub stroke_in: Outline,
+    pub glow_out: Glow,
+    pub glow_in: Glow,
+    pub shadow: Shadow,
 }
 
 pub struct Glyph {
-    rect: Rect,
-    uv: Rect,
-    layer: u32,
-    color: Color,
-    outline: Outline,
-    glow: Glow,
-    shadow: Shadow,
+    pub rect: Rect,
+    pub uv: Rect,
+    pub layer: u32,
+    pub style_override: Option<TextStyle>,
 }
 
 pub type GlyphMap = Box<dyn FnOnce(Glyph) -> Glyph>;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Rect {
-    min: glam::Vec2,
-    max: glam::Vec2,
+    pub min: glam::Vec2,
+    pub max: glam::Vec2,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Color(glam::Vec4);
 
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
@@ -49,14 +50,14 @@ impl Text {
 #[derive(bytemuck::Pod, bytemuck::Zeroable, Clone, Copy)]
 #[repr(C)]
 pub struct VertexData {
-    uvw: glam::Vec3,
-    pos: glam::Vec2,
+    pub uvw: glam::Vec3,
+    pub pos: glam::Vec2,
 }
 
 #[derive(bytemuck::Pod, bytemuck::Zeroable, Clone, Copy)]
 #[repr(C)]
 pub struct VertexDataWithStorage {
-    uvw: glam::Vec3,
-    pos: glam::Vec2,
-    storage_index: u32,
+    pub uvw: glam::Vec3,
+    pub pos: glam::Vec2,
+    pub storage_index: u32,
 }

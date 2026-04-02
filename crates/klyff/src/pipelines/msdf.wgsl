@@ -137,14 +137,11 @@ fn sample(
 fn color_to_dist(color: f32, em_size: f32) -> f32 {
     return (color - 0.5) * (em_size * 0.25);
 }
+
 fn dist_smooth_to_cov(dist: f32, size: f32, spread: f32) -> f32 {
-    // Normalised distance: 0 at edge, 1 at the outer limit of the glow.
-    //let nd = clamp(true_dist / max(effect.glow_out_width, 0.0001), 0.0, 1.0);
-    // Fade out from glyph edge toward the outer limit.
-    //let intensity = pow(1.0 - nd, max(effect.glow_out_spread, 0.001));
-    // Clip to the outside region.
-    //let outside   = 1.0 - smoothstep(-true_aa, true_aa, d);
-    return 1.0; //todo
+    let choke_dist = spread * size;
+    let t = 1.0 - clamp((d - choke_dist) / max(size - choke_dist, 0.001), 0.0, 1.0);
+    return t;
 }
 
 fn dist_to_cov(dist: f32, em_size: f32) -> f32 {
@@ -160,7 +157,8 @@ fn coverage(color: f32, em_size: f32) -> f32 {
 }
 
 fn gradient(base: vec4f, over: vec4f, dir: vec2f, gradient_pos: vec2f) -> vec4f {
-    return vec4f(1.0); //todo
+    let intensity = dot(gradient_pos, dir);
+    return base + (over - base) * intensity;
 }
 
 @fragment
@@ -177,7 +175,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
     fill_color = effect.color;
 //#endif
 //#ifdef GRADIENT
-    fill_color = gradient(effect.color, effect.gradient_color, in.gradient_pos, effect.gradient_direction);
+    fill_color = gradient(effect.color, effect.gradient_color, effect.gradient_direction, in.gradient_pos);
 //#endif
 
 //#ifdef ANY
@@ -269,7 +267,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
         stroke_col = gradient(stroke_col, effect.stroke_in_gradient_color, effect.stroke_in_gradient_direction, in.gradient_pos);
 //#endif
 //#ifdef STROKE_OUT
-
         let sa      = fill_alpha * stroke_cov * stroke_col.a;
         let str_pre = stroke_col.rgb * sa;
 
