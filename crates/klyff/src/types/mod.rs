@@ -1,6 +1,8 @@
 mod style;
 pub use style::{Glow, Gradient, Outline, Shadow};
 
+pub use fontdb;
+
 pub struct Text {
     pub text_buffer: cosmic_text::Buffer,
     pub region: Rect,
@@ -27,7 +29,7 @@ pub struct Glyph {
     pub style_override: Option<TextStyle>,
 }
 
-pub type GlyphMap = Box<dyn FnOnce(Glyph) -> Glyph>;
+pub type GlyphMap = Box<dyn Fn(Glyph) -> Glyph>;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Rect {
@@ -39,7 +41,7 @@ pub struct Rect {
 pub struct Color(pub glam::Vec4);
 
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
-pub struct FontId {}
+pub struct FontId(pub fontdb::ID);
 
 impl Text {
     pub fn glyphs_iter(&self) -> impl Iterator<Item = Glyph> {

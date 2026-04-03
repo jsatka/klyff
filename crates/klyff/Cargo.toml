@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 klyff_msdf = { path = "../klyff_msdf", features = [ "skrifa" ]}
 cosmic-text.workspace = true
+fontdb.workspace = true
 glam.workspace = true
 wgpu.workspace = true
 etagere.workspace = true

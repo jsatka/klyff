@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use klyff_msdf::MsdfGenerator;
 
@@ -98,8 +98,19 @@ pub(crate) struct GlyphKey {
     pub(crate) id: skrifa::GlyphId,
 }
 
-pub(crate) trait FontLookup {
-    fn get_font_data(&self, id: FontId) -> skrifa::FontRef<'_>;
+pub(crate) struct FontData {
+    pub(crate) font: Arc<cosmic_text::Font>,
+    pub(crate) face_index: u32,
+}
+
+impl FontData {
+    fn skrifa(&self) -> Option<skrifa::FontRef<'_>> {
+        skrifa::FontRef::from_index(self.font.data(), self.face_index).ok()
+    }
+
+    fn swash(&self) -> Option<swash::FontRef<'_>> {
+        swash::FontRef::from_index(&self.font.data(), self.face_index as usize)
+    }
 }
 
 impl TextureAtlas {
@@ -237,7 +248,7 @@ impl TextureAtlas {
     pub fn retrieve_or_generate_glyph(
         &mut self,
         key: GlyphKey,
-        font_data: skrifa::FontRef<'_>,
+        font: &FontData,
         generator: &mut MsdfGenerator,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -265,10 +276,11 @@ impl TextureAtlas {
             return Ok(CachedGlyph::Rasterized(*region));
         }
 
-        match generator.read_glyph(&klyff_msdf::SkrifaOutlineProvider::new(
-            font_data.clone(),
-            key.id,
-        )) {
+        let Some(font_ref) = font.skrifa() else {
+            return Err(WriteGlyphError::InvalidFontData);
+        };
+
+        match generator.read_glyph(&klyff_msdf::SkrifaOutlineProvider::new(font_ref, key.id)) {
             Ok(mut outline) => {
                 let width = (outline.width_em() * self.ppem).round() as usize;
                 let height = (outline.height_em() * self.ppem).round() as usize;
@@ -312,12 +324,14 @@ impl TextureAtlas {
                 Ok(CachedGlyph::DistanceField(region))
             }
             Err(klyff_msdf::ReadGlyphOutlineError::ShouldRasterize) => {
+                let Some(swash_ref) = font.swash() else {
+                    log::warn!("Glyph {key:?} can not be rasterized: invalid swash font data.");
+                    self.empty_glyphs.insert((key.font, key.id));
+                    return Ok(CachedGlyph::EmptyGlyph);
+                };
                 let mut context = swash::scale::ScaleContext::new();
                 let Some(image) = context
-                    .builder(
-                        swash::FontRef::from_index(font_data.data().as_bytes(), 0)
-                            .expect("Valid skrifa font data should mean valid swash font data"),
-                    )
+                    .builder(swash_ref)
                     .size(key.font_size as f32 / 10.)
                     .build()
                     .scale_color_bitmap(key.id.to_u32() as u16, swash::scale::StrikeWith::BestFit)
@@ -493,6 +507,7 @@ fn create_texture(
 #[derive(Debug)]
 pub(crate) enum WriteGlyphError {
     OutOfAtlasSpace,
+    InvalidFontData,
     GetOutlineError(skrifa::outline::DrawError),
 }
 
@@ -500,6 +515,7 @@ impl std::fmt::Display for WriteGlyphError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             WriteGlyphError::OutOfAtlasSpace => write!(f, "Atlas has ran out of space"),
+            WriteGlyphError::InvalidFontData => write!(f, "Font data could not be parsed"),
             WriteGlyphError::GetOutlineError(draw_error) => {
                 write!(f, "Could not read outline of glyph: {draw_error}")
             }
