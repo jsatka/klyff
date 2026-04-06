@@ -8,3 +8,4 @@ winit.workspace = true
 wgpu = { workspace = true, features = ["vulkan", "dx12"] }
 pollster.workspace = true
 log.workspace = true
+env_logger.workspace = true

@@ -5,7 +5,7 @@ mod pipelines;
 mod resources;
 mod types;
 
-pub use atlas::TextureAtlas;
+pub use atlas::{TextureAtlas, TextureAtlasDescriptor};
 pub use cosmic_text;
 pub use features::Features;
 pub use fontdb;

@@ -147,14 +147,25 @@ pub struct AtlasRegionSize {
 }
 
 impl<'a> GlyphOutline<'a> {
-    /// Width of the glyph, in em.
+    /// Width of the glyph bounding box, in em.
     pub fn width_em(&self) -> f32 {
         self.width / self.em_size
     }
 
-    /// Height of the glyph, in em.
+    /// Height of the glyph bounding box, in em.
     pub fn height_em(&self) -> f32 {
         self.height / self.em_size
+    }
+
+    /// X coordinate of the left edge of the glyph bounding box, in em, relative to the pen origin.
+    pub fn min_x_em(&self) -> f32 {
+        self.bound.min.x / self.em_size
+    }
+
+    /// Y coordinate of the bottom edge of the glyph bounding box, in em, relative to the baseline.
+    /// Positive is above baseline, negative is below.
+    pub fn min_y_em(&self) -> f32 {
+        self.bound.min.y / self.em_size
     }
 
     /// Length in font unit corresponding to 1em.

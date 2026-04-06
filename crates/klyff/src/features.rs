@@ -15,6 +15,14 @@ bitflags::bitflags! {
     }
 }
 
+impl Features {
+    pub fn gradient_enabled(&self) -> bool {
+        self.intersects(
+            Features::GRADIENT | Features::STROKE_IN_GRADIENT | Features::STROKE_OUT_GRADIENT,
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TextStyleKey {
     pub(crate) color: Option<Color>,

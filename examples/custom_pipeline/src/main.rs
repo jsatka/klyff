@@ -10,6 +10,7 @@ use winit::{
 };
 
 fn main() {
+    env_logger::init();
     let event_loop = EventLoop::new().unwrap();
     event_loop.run_app(&mut App::default()).unwrap();
 }

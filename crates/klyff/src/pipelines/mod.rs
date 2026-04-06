@@ -1,4 +1,7 @@
-use crate::{Features, VertexData};
+use crate::{
+    Features, VertexData, VertexDataWithStorage,
+    types::{VertexDataRasterized, VertexDataWithStorageAndGradient},
+};
 
 pub struct MsdfPipelineInput<'a> {
     pub atlas_bind_group_layout: &'a wgpu::BindGroupLayout,
@@ -12,6 +15,39 @@ pub struct RasterizedPipelineInput<'a> {
     pub surface_format: wgpu::TextureFormat,
     pub(crate) _private_marker: (),
 }
+
+const ATTRIBUTES: [wgpu::VertexAttribute; 5] = [
+    // uwv
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 0,
+        shader_location: 0,
+    },
+    // scren_pos
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x2,
+        offset: 12,
+        shader_location: 1,
+    },
+    // em_size
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32,
+        offset: 20,
+        shader_location: 2,
+    },
+    // effect_index
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Uint32,
+        offset: 24,
+        shader_location: 3,
+    },
+    // gradient_pos
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x2,
+        offset: 28,
+        shader_location: 4,
+    },
+];
 
 /// Creates the MSDF vector-glyph render pipeline.
 ///
@@ -35,6 +71,19 @@ pub(crate) fn msdf_pipeline(
         input.atlas_bind_group_layout,
         input.storage_buffer_layout,
         shader,
+        if features.gradient_enabled() {
+            (
+                std::mem::size_of::<VertexDataWithStorageAndGradient>() as u64,
+                &ATTRIBUTES,
+            )
+        } else if !features.is_empty() {
+            (
+                std::mem::size_of::<VertexDataWithStorage>() as u64,
+                &ATTRIBUTES[0..4],
+            )
+        } else {
+            (std::mem::size_of::<VertexData>() as u64, &ATTRIBUTES[0..3])
+        },
     )
 }
 
@@ -54,6 +103,10 @@ pub(crate) fn rasterized_pipeline(
         input.atlas_bind_group_layout,
         None,
         shader,
+        (
+            std::mem::size_of::<VertexDataRasterized>() as u64,
+            &ATTRIBUTES[0..2],
+        ),
     )
 }
 
@@ -63,6 +116,7 @@ fn create_pipeline(
     atlas_bind_group_layout: &wgpu::BindGroupLayout,
     storage_buffer_layout: Option<&wgpu::BindGroupLayout>,
     shader: wgpu::ShaderModule,
+    (vertex_stride, vertex_attributes): (u64, &[wgpu::VertexAttribute]),
 ) -> wgpu::RenderPipeline {
     let uniform_bind_group_layout =
         device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -91,47 +145,6 @@ fn create_pipeline(
         push_constant_ranges: &[],
     });
 
-    // `VertexData { uvw: Vec3, pos: Vec2 }`.
-    // Appends a `storage_index: u32` at location 2 if it makes use of effects.
-    let base_attributes = [
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x3,
-            offset: 0,
-            shader_location: 0,
-        },
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x2,
-            offset: 12,
-            shader_location: 1,
-        },
-    ];
-    let storage_attributes = [
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x3,
-            offset: 0,
-            shader_location: 0,
-        },
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x2,
-            offset: 12,
-            shader_location: 1,
-        },
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Uint32,
-            offset: 20,
-            shader_location: 2,
-        },
-    ];
-
-    let (array_stride, attributes): (u64, &[_]) = if storage_buffer_layout.is_some() {
-        (
-            std::mem::size_of::<crate::VertexDataWithStorage>() as u64,
-            &storage_attributes,
-        )
-    } else {
-        (std::mem::size_of::<VertexData>() as u64, &base_attributes)
-    };
-
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("klyff text pipeline"),
         layout: Some(&pipeline_layout),
@@ -139,9 +152,9 @@ fn create_pipeline(
             module: &shader,
             entry_point: Some("vs_main"),
             buffers: &[wgpu::VertexBufferLayout {
-                array_stride,
+                array_stride: vertex_stride,
                 step_mode: wgpu::VertexStepMode::Vertex,
-                attributes,
+                attributes: vertex_attributes,
             }],
             compilation_options: Default::default(),
         },
@@ -194,7 +207,7 @@ pub fn preprocess(source: &str, features: Features) -> String {
                 "GLOW_OUT" => !features.contains(Features::GLOW_OUT),
                 "GLOW_IN" => !features.contains(Features::GLOW_IN),
                 "SHADOW" => !features.contains(Features::SHADOW),
-                _ => panic!("Unknown feature gate in wgsl code"),
+                unknown => panic!("Unknown feature gate in wgsl code {unknown}"),
             };
         } else if trimmed == "//#endif" {
             skip = false;

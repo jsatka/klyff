@@ -53,13 +53,32 @@ impl Text {
 #[repr(C)]
 pub struct VertexData {
     pub uvw: glam::Vec3,
-    pub pos: glam::Vec2,
+    pub screen_pos: glam::Vec2,
+    pub em_size: f32,
+}
+
+#[derive(bytemuck::Pod, bytemuck::Zeroable, Clone, Copy)]
+#[repr(C)]
+pub struct VertexDataRasterized {
+    pub uvw: glam::Vec3,
+    pub screen_pos: glam::Vec2,
 }
 
 #[derive(bytemuck::Pod, bytemuck::Zeroable, Clone, Copy)]
 #[repr(C)]
 pub struct VertexDataWithStorage {
     pub uvw: glam::Vec3,
-    pub pos: glam::Vec2,
-    pub storage_index: u32,
+    pub screen_pos: glam::Vec2,
+    pub em_size: f32,
+    pub effect_index: u32,
+}
+
+#[derive(bytemuck::Pod, bytemuck::Zeroable, Clone, Copy)]
+#[repr(C)]
+pub struct VertexDataWithStorageAndGradient {
+    pub uvw: glam::Vec3,
+    pub screen_pos: glam::Vec2,
+    pub em_size: f32,
+    pub effect_index: u32,
+    pub gradient_pos: glam::Vec2,
 }

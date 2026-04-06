@@ -12,14 +12,12 @@ struct VertexInput {
     // Size of 1em in screen space
     @location(2) em_size: f32,
 //#ifdef ANY
-    // Boundary for uv, (xmin, ymin, xmax, ymax).
-    @location(3) uv_bound: vec4f,
     // Index into storage buffer of Effect.
-    @location(4) effect_index: u32,
+    @location(3) effect_index: u32,
 //#endif
 //#ifdef GRADIENT
     // 2D position for gradient calc.
-    @location(5) gradient_pos: vec2f,
+    @location(4) gradient_pos: vec2f,
 //#endif
 }
 
@@ -50,7 +48,7 @@ struct Effect {
     stroke_in_color: vec4f,
     stroke_in_size: f32,
 //#endif
-//#ifdef STROKE_INGRADIENT
+//#ifdef STROKE_IN_GRADIENT
     stroke_in_gradient_color: vec4f,
     // Direction of gradient as a normalized 2d vector.
     stroke_in_gradient_direction: vec2f,
@@ -78,15 +76,13 @@ struct Effect {
 struct VertexOutput {
     @builtin(position) clip_position: vec4f,
     @location(0) uvw: vec3f,
-//#ifdef ANY
     // Size of 1 em in screen space.
     @location(1) @interpolate(flat) em_size: f32,
-    // Boundary for uv, (xmin, ymin, xmax, ymax).
-    @location(2) @interpolate(flat) uv_bound: vec4f,
-    @location(3) @interpolate(flat) effect_index: u32,
+//#ifdef ANY
+    @location(2) @interpolate(flat) effect_index: u32,
 //#endif
 //#ifdef GRADIENT
-    @location(4) gradient_pos: vec2f,
+    @location(3) gradient_pos: vec2f,
 //#endif
 }
 
@@ -125,13 +121,10 @@ fn sample(
     atlas: texture_2d_array<f32>,
     atlas_sampler: sampler,
     uvw: vec3f,
-    uv_bound: vec4f,
 ) -> vec4f {
-    let uv = uv.xy;
+    let uv = uvw.xy;
     let layer = i32(uvw.z);
-    let s = textureSample(atlas, atlas_sampler, uv, layer);
-    let in_bound = uv.x >= uv_bound.x & uv.x <= uv_bound.y & uv.y >= uv_bound.z & uv.z <= uv_bound.w;
-    in_bound ? s : vec4f(1, 1, 1, 1);
+    return textureSample(atlas, atlas_sampler, uv, layer);
 }
 
 fn color_to_dist(color: f32, em_size: f32) -> f32 {
@@ -140,7 +133,7 @@ fn color_to_dist(color: f32, em_size: f32) -> f32 {
 
 fn dist_smooth_to_cov(dist: f32, size: f32, spread: f32) -> f32 {
     let choke_dist = spread * size;
-    let t = 1.0 - clamp((d - choke_dist) / max(size - choke_dist, 0.001), 0.0, 1.0);
+    let t = 1.0 - clamp((dist - choke_dist) / max(size - choke_dist, 0.001), 0.0, 1.0);
     return t;
 }
 
@@ -163,7 +156,7 @@ fn gradient(base: vec4f, over: vec4f, dir: vec2f, gradient_pos: vec2f) -> vec4f 
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4f {
-    let s = sample(atlas, atlas_sampler, in.uvw, in.uv_bound);
+    let s = sample(atlas, atlas_sampler, in.uvw);
 
     let msdf = median(s.r, s.g, s.b);
     let true_sdf = s.a;
@@ -196,7 +189,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
         let uv_dy = vec2f(dpdy(in.uvw.x), dpdy(in.uvw.y));
         let shadow_uv_offset = uv_dx * shadow_dir.x + uv_dy * shadow_dir.y;
 
-        let sh = sample(atlas, atlas_sampler, vec3f(in.uvw.xy - shadow_uv_offset, in.uvw.z), in.uv_bound);
+        let sh = sample(atlas, atlas_sampler, vec3f(in.uvw.xy - shadow_uv_offset, in.uvw.z));
 
         let shadow_dist = color_to_dist(sh.a, in.em_size);
         let sh_cov = dist_smooth_to_cov(shadow_dist, effect.shadow_size, effect.shadow_spread);
@@ -224,14 +217,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 //#ifdef STROKE_OUT
     {
         let stroke_cov = dist_to_cov(true_dist - effect.stroke_out_width, in.em_size);
+        var stroke_out_col = effect.stroke_out_color;
 //#endif
-        let stroke_col = effect.stroke_out_color;
 //#ifdef STROKE_OUT_GRADIENT
-        stroke_col = gradient(stroke_col, effect.stroke_out_gradient_color, effect.stroke_out_gradient_direction, in.gradient_pos);
+        stroke_out_col = gradient(stroke_out_col, effect.stroke_out_gradient_color, effect.stroke_out_gradient_direction, in.gradient_pos);
 //#endif
 //#ifdef STROKE_OUT
-        let sa      = stroke_cov * (1.0 - fill_alpha) * stroke_col.a;
-        let str_pre = stroke_col.rgb * sa;
+        let sa      = stroke_cov * (1.0 - fill_alpha) * stroke_out_col.a;
+        let str_pre = stroke_out_col.rgb * sa;
 
         out_pre = str_pre + out_pre * (1.0 - sa);
         out_a   = sa      + out_a   * (1.0 - sa);
@@ -261,14 +254,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 //#ifdef STROKE_IN
     {
         let stroke_cov = dist_to_cov(true_dist + effect.stroke_out_width, in.em_size);
+        var stroke_in_col = effect.stroke_in_color;
 //#endif
-        let stroke_col = effect.stroke_in_color;
-//#ifdef STROKE_OUT_GRADIENT
-        stroke_col = gradient(stroke_col, effect.stroke_in_gradient_color, effect.stroke_in_gradient_direction, in.gradient_pos);
+//#ifdef STROKE_IN_GRADIENT
+        stroke_in_col = gradient(stroke_in_col, effect.stroke_in_gradient_color, effect.stroke_in_gradient_direction, in.gradient_pos);
 //#endif
-//#ifdef STROKE_OUT
-        let sa      = fill_alpha * stroke_cov * stroke_col.a;
-        let str_pre = stroke_col.rgb * sa;
+//#ifdef STROKE_IN
+        let sa      = fill_alpha * stroke_cov * stroke_in_col.a;
+        let str_pre = stroke_in_col.rgb * sa;
 
         out_pre = str_pre + out_pre * (1.0 - sa);
         out_a   = sa      + out_a   * (1.0 - sa);
@@ -277,5 +270,5 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 
     // Convert premultiplied to straight alpha for ALPHA_BLENDING blend state.
     let out_rgb = out_pre / max(out_a, 0.0001);
-    return vec4f(out_rgb, out_a);
+    return vec4f(out_rgb + 0.3, out_a + 0.3);
 }

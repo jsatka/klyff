@@ -97,15 +97,6 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Cache<K, V> {
         Some((k, v, *t))
     }
 
-    /// Number of live entries (excludes free slots).
-    pub fn len(&self) -> usize {
-        self.map.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.map.is_empty()
-    }
-
     /// Detach slot `idx` from wherever it sits in the list.
     fn detach(&mut self, idx: usize) {
         let p = self.prev[idx];
@@ -208,7 +199,6 @@ mod tests {
         c.insert("b", 2);
         assert!(c.remove(&"a"));
         assert_eq!(c.get(&"a"), None);
-        assert_eq!(c.len(), 1);
     }
 
     #[test]

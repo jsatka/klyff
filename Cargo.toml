@@ -4,6 +4,7 @@ members = [
     "crates/klyff_msdf",
     "examples/hello_world",
     "examples/custom_pipeline",
+    "examples/all_features",
 ]
 resolver = "2"
 
@@ -21,6 +22,7 @@ swash = { version = "0.2.6" }
 wgpu = { version = "27.0.1", default-features = false, features = ["std", "wgsl"] }
 etagere = "0.2.15"
 log = "0.4.29"
+env_logger = "0.11"
 bytemuck = "1.25.0"
 bitflags = "2.11.0"
 

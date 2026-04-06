@@ -10,6 +10,7 @@ use winit::{
 };
 
 fn main() {
+    env_logger::init();
     let event_loop = EventLoop::new().unwrap();
     event_loop.run_app(&mut App::default()).unwrap();
 }
@@ -72,7 +73,9 @@ struct State {
     queue: wgpu::Queue,
     surface: wgpu::Surface<'static>,
     surface_config: wgpu::SurfaceConfiguration,
-    pipeline: wgpu::RenderPipeline,
+    text_resources: klyff::TextResources,
+    font_system: klyff::cosmic_text::FontSystem,
+    text: klyff::Text,
 }
 
 impl State {
@@ -120,7 +123,15 @@ impl State {
         };
         surface.configure(&device, &surface_config);
 
-        let pipeline = build_triangle_pipeline(&device, surface_format);
+        let text_resources = klyff::TextResources::new(
+            &device,
+            surface_format,
+            klyff::TextureAtlasDescriptor::default(),
+        );
+
+        let mut font_system = klyff::cosmic_text::FontSystem::new();
+
+        let text = build_text(&mut font_system, size.width as f32, size.height as f32);
 
         Self {
             window,
@@ -128,7 +139,9 @@ impl State {
             queue,
             surface,
             surface_config,
-            pipeline,
+            text_resources,
+            font_system,
+            text,
         }
     }
 
@@ -136,6 +149,7 @@ impl State {
         self.surface_config.width = size.width.max(1);
         self.surface_config.height = size.height.max(1);
         self.surface.configure(&self.device, &self.surface_config);
+        self.text = build_text(&mut self.font_system, size.width as f32, size.height as f32);
     }
 
     fn render(&mut self) -> Result<(), wgpu::SurfaceError> {
@@ -149,6 +163,15 @@ impl State {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("render encoder"),
             });
+
+        self.text_resources.prepare(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            &mut self.font_system,
+            (self.surface_config.width, self.surface_config.height),
+            std::iter::once(&self.text),
+        );
 
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -172,8 +195,7 @@ impl State {
                 timestamp_writes: None,
             });
 
-            pass.set_pipeline(&self.pipeline);
-            pass.draw(0..3, 0..1);
+            self.text_resources.render(&mut pass);
         }
 
         self.queue.submit(std::iter::once(encoder.finish()));
@@ -183,68 +205,54 @@ impl State {
 }
 
 // ---------------------------------------------------------------------------
-// Pipeline
+// Text setup
 // ---------------------------------------------------------------------------
 
-const TRIANGLE_SHADER: &str = r#"
-@vertex
-fn vs_main(@builtin(vertex_index) idx: u32) -> @builtin(position) vec4<f32> {
-    var positions = array<vec2<f32>, 3>(
-        vec2<f32>( 0.0,  0.5),
-        vec2<f32>(-0.5, -0.5),
-        vec2<f32>( 0.5, -0.5),
+fn build_text(
+    font_system: &mut klyff::cosmic_text::FontSystem,
+    width: f32,
+    height: f32,
+) -> klyff::Text {
+    use klyff::cosmic_text::{Attrs, Buffer, Family, Metrics, Shaping};
+
+    let metrics = Metrics::new(48.0, 60.0);
+    let mut buffer = Buffer::new(font_system, metrics);
+    buffer.set_size(font_system, Some(width), Some(height));
+    buffer.set_text(
+        font_system,
+        "Hello, world!",
+        &Attrs::new().family(Family::SansSerif),
+        Shaping::Advanced,
+        None,
     );
-    let p = positions[idx];
-    return vec4<f32>(p, 0.0, 1.0);
-}
+    buffer.shape_until_scroll(font_system, false);
 
-@fragment
-fn fs_main() -> @location(0) vec4<f32> {
-    return vec4<f32>(0.3, 0.7, 1.0, 1.0);
-}
-"#;
+    let font_id = klyff::FontId(
+        font_system
+            .db()
+            .faces()
+            .next()
+            .expect("no system fonts found")
+            .id,
+    );
 
-fn build_triangle_pipeline(
-    device: &wgpu::Device,
-    format: wgpu::TextureFormat,
-) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("triangle shader"),
-        source: wgpu::ShaderSource::Wgsl(TRIANGLE_SHADER.into()),
-    });
-
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("triangle pipeline layout"),
-        bind_group_layouts: &[],
-        push_constant_ranges: &[],
-    });
-
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("triangle pipeline"),
-        layout: Some(&layout),
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vs_main"),
-            buffers: &[],
-            compilation_options: Default::default(),
+    klyff::Text {
+        text_buffer: buffer,
+        region: klyff::Rect {
+            min: glam::vec2(40.0, 40.0),
+            max: glam::vec2(width - 40.0, height - 40.0),
         },
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fs_main"),
-            targets: &[Some(wgpu::ColorTargetState {
-                format,
-                blend: Some(wgpu::BlendState::REPLACE),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-            compilation_options: Default::default(),
-        }),
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleList,
-            ..Default::default()
+        scale: 1.0,
+        style: klyff::TextStyle {
+            font: font_id,
+            color: klyff::Color(glam::Vec4::ONE),
+            gradient: klyff::Gradient::default(),
+            stroke_out: klyff::Outline::default(),
+            stroke_in: klyff::Outline::default(),
+            glow_out: klyff::Glow::default(),
+            glow_in: klyff::Glow::default(),
+            shadow: klyff::Shadow::default(),
         },
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        multiview: None,
-        cache: None,
-    })
+        per_glyph_effect: None,
+    }
 }

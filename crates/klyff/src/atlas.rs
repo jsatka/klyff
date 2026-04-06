@@ -1,8 +1,13 @@
 use std::{collections::HashSet, sync::Arc};
 
 use klyff_msdf::MsdfGenerator;
+use skrifa::MetadataProvider;
 
-use crate::{FontId, cache::Cache};
+use crate::{FontId, Rect, cache::Cache};
+
+pub(crate) const DEFAULT_PPEM: f32 = 50.;
+const DEFAULT_PADDING: usize = 5;
+const MIN_TEXTURE_SIZE: u32 = 256;
 
 /// Dynamic texture atlas that contains computed glyph bitmaps or distance fields.
 ///
@@ -11,7 +16,7 @@ pub struct TextureAtlas {
     texture: wgpu::Texture,
     sampler: wgpu::Sampler,
     allocators: Vec<etagere::BucketedAtlasAllocator>,
-    cache: Cache<GlyphKeyOptionalSize, (AtlasRegion, etagere::AllocId)>,
+    cache: Cache<GlyphCacheKey, GlyphCacheValue>,
     empty_glyphs: HashSet<(FontId, skrifa::GlyphId)>,
 
     current_size: wgpu::Extent3d,
@@ -22,9 +27,21 @@ pub struct TextureAtlas {
     allow_grow: bool,
     retain_glyphs_frame_duration: u64,
 }
-pub(crate) const DEFAULT_PPEM: f32 = 50.;
-const DEFAULT_PADDING: usize = 5;
-const MIN_TEXTURE_SIZE: u32 = 256;
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
+struct GlyphCacheKey {
+    font: FontId,
+    font_size: Option<u32>,
+    id: skrifa::GlyphId,
+}
+#[derive(Debug, Clone, Copy)]
+struct GlyphCacheValue {
+    region: AtlasRegion,
+    em_size: f32,
+    /// Bounding box in em units, relative to the pen origin / baseline.
+    /// X: left = pen origin. Y: positive is above baseline (font convention, Y-up).
+    bounds_em: Rect,
+    alloc_id: etagere::AllocId,
+}
 
 /// Size of [`TextureAtlas`].
 ///
@@ -33,18 +50,6 @@ const MIN_TEXTURE_SIZE: u32 = 256;
 pub enum AtlasSize {
     FirstLayer { width: u32, height: u32 },
     MaxLayerSize { layer_count: u32 },
-}
-
-/// The cached glyph info, directing how to render the glyph.
-#[derive(Default, Debug, Clone, Copy)]
-pub(crate) enum CachedGlyph {
-    /// Contains nothing, no need to render at all.
-    #[default]
-    EmptyGlyph,
-    /// Glyph was rasterzied as colored bitmaps.
-    Rasterized(AtlasRegion),
-    /// Glyph has a distance field.
-    DistanceField(AtlasRegion),
 }
 
 /// Descriptor for how to initialize a [`TextureAtlas`].
@@ -73,34 +78,65 @@ impl Default for TextureAtlasDescriptor {
     }
 }
 
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
+pub struct GlyphKey {
+    pub font: FontId,
+    pub font_size: u32,
+    pub id: u16,
+}
+
+/// The cached glyph info, directing how to render the glyph.
+#[derive(Default, Debug, Clone, Copy)]
+pub enum CachedGlyph {
+    /// Contains nothing, no need to render at all.
+    #[default]
+    EmptyGlyph,
+    /// Glyph was rasterzied as colored bitmaps.
+    Rasterized {
+        region: AtlasRegion,
+        /// Glyph bounding box in em units, relative to the pen origin / baseline.
+        /// X: left = pen origin. Y: positive is above baseline (font convention, Y-up).
+        bounds_em: Rect,
+    },
+    /// Glyph has a distance field.
+    DistanceField {
+        region: AtlasRegion,
+        em_size: f32,
+        /// Glyph bounding box in em units, relative to the pen origin / baseline.
+        /// X: left = pen origin. Y: positive is above baseline (font convention, Y-up).
+        bounds_em: Rect,
+    },
+}
+
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct AtlasRegion {
-    pub(crate) layer: u32,
-    pub(crate) min_x: f32,
-    pub(crate) min_y: f32,
-    pub(crate) width: f32,
-    pub(crate) height: f32,
-    pub(crate) width_pixel: u32,
-    pub(crate) height_pixel: u32,
+pub struct AtlasRegion {
+    pub layer: u32,
+    pub min_x: u32,
+    pub min_y: u32,
+    pub width: u32,
+    pub height: u32,
+    pub padding_x: u32,
+    pub padding_y: u32,
 }
 
-#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
-pub(crate) struct GlyphKeyOptionalSize {
-    font: FontId,
-    font_size: Option<u32>,
-    id: skrifa::GlyphId,
+impl AtlasRegion {
+    pub fn inner_x(&self) -> u32 {
+        self.min_x + self.padding_x
+    }
+    pub fn inner_y(&self) -> u32 {
+        self.min_y + self.padding_y
+    }
+    pub fn inner_width(&self) -> u32 {
+        self.width - self.padding_x * 2
+    }
+    pub fn inner_height(&self) -> u32 {
+        self.height - self.padding_y * 2
+    }
 }
 
-#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
-pub(crate) struct GlyphKey {
-    pub(crate) font: FontId,
-    pub(crate) font_size: u32,
-    pub(crate) id: skrifa::GlyphId,
-}
-
-pub(crate) struct FontData {
-    pub(crate) font: Arc<cosmic_text::Font>,
-    pub(crate) face_index: u32,
+pub struct FontData {
+    pub font: Arc<cosmic_text::Font>,
+    pub face_index: u32,
 }
 
 impl FontData {
@@ -254,41 +290,79 @@ impl TextureAtlas {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
     ) -> Result<CachedGlyph, WriteGlyphError> {
-        if self.empty_glyphs.contains(&(key.font, key.id)) {
+        if self.empty_glyphs.contains(&(key.font, key.id.into())) {
             return Ok(CachedGlyph::EmptyGlyph);
         }
 
-        let sized_key = GlyphKeyOptionalSize {
+        let sized_key = GlyphCacheKey {
             font_size: Some(key.font_size),
             font: key.font,
-            id: key.id,
+            id: key.id.into(),
         };
-        let unsized_key = GlyphKeyOptionalSize {
+        let unsized_key = GlyphCacheKey {
             font_size: None,
             font: key.font,
-            id: key.id,
+            id: key.id.into(),
         };
 
-        if let Some((region, _)) = self.cache.get(&unsized_key) {
-            return Ok(CachedGlyph::DistanceField(*region));
+        if let Some(v) = self.cache.get(&unsized_key) {
+            return Ok(CachedGlyph::DistanceField {
+                region: v.region,
+                em_size: v.em_size,
+                bounds_em: v.bounds_em,
+            });
         }
-        if let Some((region, _)) = self.cache.get(&sized_key) {
-            return Ok(CachedGlyph::Rasterized(*region));
+        if let Some(v) = self.cache.get(&sized_key) {
+            return Ok(CachedGlyph::Rasterized {
+                region: v.region,
+                bounds_em: v.bounds_em,
+            });
         }
 
         let Some(font_ref) = font.skrifa() else {
             return Err(WriteGlyphError::InvalidFontData);
         };
 
-        match generator.read_glyph(&klyff_msdf::SkrifaOutlineProvider::new(font_ref, key.id)) {
+        let em_size = font_ref
+            .metrics(
+                skrifa::prelude::Size::unscaled(),
+                skrifa::prelude::LocationRef::default(),
+            )
+            .units_per_em as f32;
+
+        match generator.read_glyph(&klyff_msdf::SkrifaOutlineProvider::new(
+            font_ref,
+            key.id.into(),
+        )) {
             Ok(mut outline) => {
-                let width = (outline.width_em() * self.ppem).round() as usize;
-                let height = (outline.height_em() * self.ppem).round() as usize;
+                let width_em = outline.width_em();
+                let height_em = outline.height_em();
+                let bounds_em = Rect {
+                    min: glam::vec2(outline.min_x_em(), outline.min_y_em()),
+                    max: glam::vec2(outline.min_x_em() + width_em, outline.min_y_em() + height_em),
+                };
+                let inner_width = (width_em * self.ppem).round() as usize;
+                let inner_height = (height_em * self.ppem).round() as usize;
+                let width = inner_width + self.padding_x * 2;
+                let height = inner_height + self.padding_y * 2;
 
                 let (region, alloc_id) = self
-                    .try_allocate(device, encoder, width, height)
+                    .try_allocate(
+                        device,
+                        encoder,
+                        (width, height),
+                        (self.padding_x, self.padding_y),
+                    )
                     .ok_or_else(|| WriteGlyphError::OutOfAtlasSpace)?;
-                self.cache.insert(unsized_key, (region, alloc_id));
+                self.cache.insert(
+                    unsized_key,
+                    GlyphCacheValue {
+                        region,
+                        em_size,
+                        bounds_em,
+                        alloc_id,
+                    },
+                );
 
                 let bytes = outline.generate_mtsdf(klyff_msdf::AtlasRegionSize {
                     width,
@@ -297,6 +371,15 @@ impl TextureAtlas {
                     padding_y: self.padding_y,
                 });
 
+                log::trace!(
+                    "Atlas: Allocating glyph ID={} at x={}, y={}, w={}, h={}, layer={}",
+                    key.id,
+                    region.min_x as u32,
+                    region.min_y as u32,
+                    width as u32,
+                    height as u32,
+                    region.layer
+                );
                 queue.write_texture(
                     wgpu::TexelCopyTextureInfo {
                         texture: &self.texture,
@@ -321,12 +404,12 @@ impl TextureAtlas {
                     },
                 );
 
-                Ok(CachedGlyph::DistanceField(region))
+                Ok(CachedGlyph::DistanceField { region, em_size, bounds_em })
             }
             Err(klyff_msdf::ReadGlyphOutlineError::ShouldRasterize) => {
                 let Some(swash_ref) = font.swash() else {
                     log::warn!("Glyph {key:?} can not be rasterized: invalid swash font data.");
-                    self.empty_glyphs.insert((key.font, key.id));
+                    self.empty_glyphs.insert((key.font, key.id.into()));
                     return Ok(CachedGlyph::EmptyGlyph);
                 };
                 let mut context = swash::scale::ScaleContext::new();
@@ -334,20 +417,48 @@ impl TextureAtlas {
                     .builder(swash_ref)
                     .size(key.font_size as f32 / 10.)
                     .build()
-                    .scale_color_bitmap(key.id.to_u32() as u16, swash::scale::StrikeWith::BestFit)
+                    .scale_color_bitmap(key.id, swash::scale::StrikeWith::BestFit)
                 else {
                     log::warn!("Glyph {key:?} can not be rasterized.");
-                    self.empty_glyphs.insert((key.font, key.id));
+                    self.empty_glyphs.insert((key.font, key.id.into()));
                     return Ok(CachedGlyph::EmptyGlyph);
                 };
                 let width = image.placement.width as usize;
                 let height = image.placement.height as usize;
+                let rasterize_size = key.font_size as f32 / 10.0;
+                let bounds_em = Rect {
+                    min: glam::vec2(
+                        image.placement.left as f32 / rasterize_size,
+                        (image.placement.top as i32 - height as i32) as f32 / rasterize_size,
+                    ),
+                    max: glam::vec2(
+                        (image.placement.left as i32 + width as i32) as f32 / rasterize_size,
+                        image.placement.top as f32 / rasterize_size,
+                    ),
+                };
 
                 let (region, alloc_id) = self
-                    .try_allocate(device, encoder, width, height)
+                    .try_allocate(device, encoder, (width, height), (width, height))
                     .ok_or_else(|| WriteGlyphError::OutOfAtlasSpace)?;
-                self.cache.insert(unsized_key, (region, alloc_id));
+                self.cache.insert(
+                    unsized_key,
+                    GlyphCacheValue {
+                        region,
+                        em_size,
+                        bounds_em,
+                        alloc_id,
+                    },
+                );
 
+                log::trace!(
+                    "Atlas: Allocating glyph ID={} at x={}, y={}, w={}, h={}, layer={}",
+                    key.id,
+                    region.min_x as u32,
+                    region.min_y as u32,
+                    width as u32,
+                    height as u32,
+                    region.layer
+                );
                 queue.write_texture(
                     wgpu::TexelCopyTextureInfo {
                         texture: &self.texture,
@@ -372,15 +483,15 @@ impl TextureAtlas {
                     },
                 );
 
-                Ok(CachedGlyph::DistanceField(region))
+                Ok(CachedGlyph::Rasterized { region, bounds_em })
             }
             Err(klyff_msdf::ReadGlyphOutlineError::NotFound) => {
                 log::warn!("Glyph {key:?} is not found in font");
-                self.empty_glyphs.insert((key.font, key.id));
+                self.empty_glyphs.insert((key.font, key.id.into()));
                 Ok(CachedGlyph::EmptyGlyph)
             }
             Err(klyff_msdf::ReadGlyphOutlineError::EmptyGlyph) => {
-                self.empty_glyphs.insert((key.font, key.id));
+                self.empty_glyphs.insert((key.font, key.id.into()));
                 Ok(CachedGlyph::EmptyGlyph)
             }
             Err(klyff_msdf::ReadGlyphOutlineError::Other(e)) => {
@@ -393,25 +504,23 @@ impl TextureAtlas {
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        width: usize,
-        height: usize,
+        (width, height): (usize, usize),
+        (padding_x, padding_y): (usize, usize),
     ) -> Option<(AtlasRegion, etagere::AllocId)> {
         loop {
             for (layer, allocator) in self.allocators.iter_mut().enumerate() {
                 if let Some(allocation) =
                     allocator.allocate(etagere::size2(width as i32, height as i32))
                 {
-                    let layer_width = allocator.size().width as f32;
-                    let layer_height = allocator.size().height as f32;
                     return Some((
                         AtlasRegion {
                             layer: layer as u32,
-                            min_x: allocation.rectangle.min.x as f32 / layer_width,
-                            min_y: allocation.rectangle.min.y as f32 / layer_height,
-                            width: allocation.rectangle.width() as f32 / layer_width,
-                            height: allocation.rectangle.height() as f32 / layer_height,
-                            width_pixel: allocation.rectangle.width() as u32,
-                            height_pixel: allocation.rectangle.height() as u32,
+                            min_x: allocation.rectangle.min.x as u32,
+                            min_y: allocation.rectangle.min.y as u32,
+                            width: width as u32,
+                            height: height as u32,
+                            padding_x: padding_x as u32,
+                            padding_y: padding_y as u32,
                         },
                         allocation.id,
                     ));
@@ -427,14 +536,19 @@ impl TextureAtlas {
                         .then_some((*lru_key, *lru_glyph))
                 });
 
-            if let Some((lru_key, (region, id))) = removable_lru {
+            if let Some((lru_key, v)) = removable_lru {
                 self.cache.remove(&lru_key);
-                self.allocators[region.layer as usize].deallocate(id);
+                self.allocators[v.region.layer as usize].deallocate(v.alloc_id);
             } else if !self.allow_grow || self.current_size == self.max_size {
                 return None;
             } else {
                 let usage = self.texture.usage();
+                let old_size = self.current_size;
                 self.current_size = grow_size(self.current_size, self.max_size);
+                log::trace!(
+                    "Growing texture size from {old_size:?} to {:?}",
+                    self.current_size
+                );
                 let (new_texture, new_sampler) = create_texture(device, self.current_size, usage);
 
                 encoder.copy_texture_to_texture(
@@ -453,6 +567,10 @@ impl TextureAtlas {
                 }
             }
         }
+    }
+
+    pub(crate) fn atlas_size(&self) -> (u32, u32) {
+        (self.texture.width(), self.texture.height())
     }
 }
 
@@ -484,7 +602,7 @@ fn create_texture(
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("Klyff atlas"),
         size,
-        mip_level_count: 0,
+        mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
@@ -505,7 +623,7 @@ fn create_texture(
 }
 
 #[derive(Debug)]
-pub(crate) enum WriteGlyphError {
+pub enum WriteGlyphError {
     OutOfAtlasSpace,
     InvalidFontData,
     GetOutlineError(skrifa::outline::DrawError),

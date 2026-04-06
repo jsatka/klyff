@@ -4,7 +4,10 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+klyff = { path = "../../crates/klyff" }
 winit.workspace = true
 wgpu = { workspace = true, features = ["vulkan", "dx12"] }
 pollster.workspace = true
+glam.workspace = true
 log.workspace = true
+env_logger.workspace = true

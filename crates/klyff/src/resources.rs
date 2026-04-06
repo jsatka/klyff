@@ -1,10 +1,13 @@
 use wgpu::util::DeviceExt as _;
 
 use crate::{
-    atlas::{self, CachedGlyph, DEFAULT_PPEM, FontData, GlyphKey, TextureAtlasDescriptor},
+    atlas::{self, CachedGlyph, FontData, GlyphKey, TextureAtlasDescriptor},
     features::{Features, TextStyleKey, to_style_key, write_style_to_buf},
     pipelines::{MsdfPipelineInput, RasterizedPipelineInput, msdf_pipeline, rasterized_pipeline},
-    types::{Glyph, Rect, Text, TextStyle, VertexData, VertexDataWithStorage},
+    types::{
+        Glyph, Rect, Text, TextStyle, VertexData, VertexDataRasterized, VertexDataWithStorage,
+        VertexDataWithStorageAndGradient,
+    },
 };
 
 pub struct TextResources {
@@ -273,10 +276,8 @@ impl TextResources {
                     let cached_glyph = match self.atlas.retrieve_or_generate_glyph(
                         GlyphKey {
                             font: crate::types::FontId(glyph.font_id),
-                            // font_size stored as 1/10ths of a pixel so the atlas can use it
-                            // directly for rasterization: `key.font_size as f32 / 10`.
                             font_size: (glyph.font_size * 10.0).round() as u32,
-                            id: skrifa::GlyphId::from(glyph.glyph_id),
+                            id: glyph.glyph_id,
                         },
                         &font_data,
                         &mut self.msdf_generator,
@@ -292,23 +293,24 @@ impl TextResources {
                         }
                     };
 
-                    let (is_rasterized, region) = match cached_glyph {
+                    let (msdf_em_size, region, bounds_em) = match cached_glyph {
                         CachedGlyph::EmptyGlyph => continue,
-                        CachedGlyph::Rasterized(region) => (true, region),
-                        CachedGlyph::DistanceField(region) => (false, region),
+                        CachedGlyph::Rasterized { region, bounds_em } => (None, region, bounds_em),
+                        CachedGlyph::DistanceField { region, em_size, bounds_em } => {
+                            (Some(em_size), region, bounds_em)
+                        }
                     };
+                    let glyph_size = bounds_em.max - bounds_em.min;
+                    let glyph_w = glyph_size.x * glyph.font_size * text.scale;
+                    let glyph_h = glyph_size.y * glyph.font_size * text.scale;
+                    let (atlas_width, atlas_height) = self.atlas.atlas_size();
 
-                    // Convert atlas-normalized region to screen-space rect.
-                    // The atlas stores glyphs at DEFAULT_PPEM pixels/em; scale to font_size.
-                    let scale = glyph.font_size / DEFAULT_PPEM;
-                    let glyph_w = region.width_pixel as f32 * scale * text.scale;
-                    let glyph_h = region.height_pixel as f32 * scale * text.scale;
-                    let glyph_x = text.region.min.x + (glyph.x + glyph.x_offset) * text.scale;
-
-                    // line_y is the baseline; subtract ascent approximated by glyph height.
-                    let glyph_y = text.region.min.y
-                        + (layout_run.line_y + glyph.y_offset) * text.scale
-                        - glyph_h;
+                    // Convert from font space (Y-up, pen origin) to screen space (Y-down).
+                    let pen_x = text.region.min.x + (glyph.x + glyph.x_offset) * text.scale;
+                    let pen_y = text.region.min.y
+                        + (layout_run.line_y + glyph.y + glyph.y_offset) * text.scale;
+                    let glyph_x = pen_x + bounds_em.min.x * glyph.font_size * text.scale;
+                    let glyph_y = pen_y - bounds_em.max.y * glyph.font_size * text.scale;
 
                     let mut finished_glyph = Glyph {
                         rect: Rect {
@@ -316,10 +318,15 @@ impl TextResources {
                             max: glam::vec2(glyph_x + glyph_w, glyph_y + glyph_h),
                         },
                         uv: Rect {
-                            min: glam::vec2(region.min_x, region.min_y),
+                            min: glam::vec2(
+                                region.inner_x() as f32 / atlas_width as f32,
+                                region.inner_y() as f32 / atlas_height as f32,
+                            ),
                             max: glam::vec2(
-                                region.min_x + region.width,
-                                region.min_y + region.height,
+                                (region.inner_x() + region.inner_width()) as f32
+                                    / atlas_width as f32,
+                                (region.inner_y() + region.inner_height()) as f32
+                                    / atlas_height as f32,
                             ),
                         },
                         layer: region.layer,
@@ -367,7 +374,9 @@ impl TextResources {
                         glam::vec2(finished_glyph.rect.max.x, finished_glyph.rect.max.y),
                     ];
 
-                    if !is_rasterized && let Some(storage_buf) = self.storage_buf.as_mut() {
+                    if let Some(em_size) = msdf_em_size
+                        && let Some(storage_buf) = self.storage_buf.as_mut()
+                    {
                         let existing_index = storage_buf
                             .index_lookup
                             .iter()
@@ -387,14 +396,29 @@ impl TextResources {
                             storage_buf_index - 1
                         };
 
-                        for (uvw, pos) in std::iter::zip(uvws, positions) {
-                            let vertex = VertexDataWithStorage {
-                                uvw,
-                                pos,
-                                storage_index: index as u32,
-                            };
-                            self.vertex_buf
-                                .extend(bytemuck::cast_slice::<_, u8>(&[vertex]));
+                        if self.enabled_features.gradient_enabled() {
+                            for (uvw, screen_pos) in std::iter::zip(uvws, positions) {
+                                let vertex = VertexDataWithStorageAndGradient {
+                                    uvw,
+                                    screen_pos,
+                                    effect_index: index as u32,
+                                    em_size,
+                                    gradient_pos: glam::vec2(0.0, 0.0),
+                                };
+                                self.vertex_buf
+                                    .extend(bytemuck::cast_slice::<_, u8>(&[vertex]));
+                            }
+                        } else {
+                            for (uvw, screen_pos) in std::iter::zip(uvws, positions) {
+                                let vertex = VertexDataWithStorage {
+                                    uvw,
+                                    screen_pos,
+                                    effect_index: index as u32,
+                                    em_size,
+                                };
+                                self.vertex_buf
+                                    .extend(bytemuck::cast_slice::<_, u8>(&[vertex]));
+                            }
                         }
 
                         self.index_buf.extend([
@@ -407,25 +431,13 @@ impl TextResources {
                         ]);
                         vertex_buf_index += 4;
                     } else {
-                        if is_rasterized {
-                            for (uvw, pos) in std::iter::zip(uvws, positions) {
-                                let vertex = VertexData { uvw, pos };
-                                self.rasterize_vertex_buf
-                                    .extend(bytemuck::cast_slice::<_, u8>(&[vertex]));
-                            }
-
-                            self.rasterize_index_buf.extend([
-                                rasterized_vertex_buf_index,
-                                rasterized_vertex_buf_index + 1,
-                                rasterized_vertex_buf_index + 2,
-                                rasterized_vertex_buf_index + 2,
-                                rasterized_vertex_buf_index + 1,
-                                rasterized_vertex_buf_index + 3,
-                            ]);
-                            rasterized_vertex_buf_index += 4;
-                        } else {
-                            for (uvw, pos) in std::iter::zip(uvws, positions) {
-                                let vertex = VertexData { uvw, pos };
+                        if let Some(em_size) = msdf_em_size {
+                            for (uvw, screen_pos) in std::iter::zip(uvws, positions) {
+                                let vertex = VertexData {
+                                    uvw,
+                                    screen_pos,
+                                    em_size,
+                                };
                                 self.vertex_buf
                                     .extend(bytemuck::cast_slice::<_, u8>(&[vertex]));
                             }
@@ -439,6 +451,22 @@ impl TextResources {
                                 vertex_buf_index + 3,
                             ]);
                             vertex_buf_index += 4;
+                        } else {
+                            for (uvw, screen_pos) in std::iter::zip(uvws, positions) {
+                                let vertex = VertexDataRasterized { uvw, screen_pos };
+                                self.rasterize_vertex_buf
+                                    .extend(bytemuck::cast_slice::<_, u8>(&[vertex]));
+                            }
+
+                            self.rasterize_index_buf.extend([
+                                rasterized_vertex_buf_index,
+                                rasterized_vertex_buf_index + 1,
+                                rasterized_vertex_buf_index + 2,
+                                rasterized_vertex_buf_index + 2,
+                                rasterized_vertex_buf_index + 1,
+                                rasterized_vertex_buf_index + 3,
+                            ]);
+                            rasterized_vertex_buf_index += 4;
                         }
                     }
                 }
@@ -570,12 +598,10 @@ impl TextResources {
     }
 }
 
-fn load_font(
-    font_system: &mut cosmic_text::FontSystem,
-    font_id: fontdb::ID,
-) -> Option<FontData> {
+fn load_font(font_system: &mut cosmic_text::FontSystem, font_id: fontdb::ID) -> Option<FontData> {
     let font = font_system.get_font(font_id, fontdb::Weight::NORMAL)?;
-    let face_index = font_system.db().face(font_id)?.index;
+    let face = font_system.db().face(font_id)?;
+    let face_index = face.index;
     Some(FontData { font, face_index })
 }
 
