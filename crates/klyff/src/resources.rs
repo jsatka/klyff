@@ -13,11 +13,6 @@ use crate::{
 pub struct TextResources {
     atlas: atlas::TextureAtlas,
 
-    /// Cached layout used to build atlas bind groups; shared by both pipelines.
-    atlas_bind_group_layout: wgpu::BindGroupLayout,
-    /// Bind group for the current atlas texture. Recreated whenever the atlas grows.
-    atlas_bind_group: wgpu::BindGroup,
-
     /// Uniform buffer holding `[screen_width_f32, screen_height_f32]`.
     uniform_buf: wgpu::Buffer,
     uniform_bind_group: wgpu::BindGroup,
@@ -104,8 +99,6 @@ impl TextResources {
         atlas_descriptor: TextureAtlasDescriptor,
     ) -> Self {
         let atlas = atlas::TextureAtlas::new(device, atlas_descriptor);
-        let atlas_bind_group_layout = atlas::TextureAtlas::bind_group_layout(device);
-        let atlas_bind_group = atlas.create_bind_group(device, &atlas_bind_group_layout);
 
         // Uniform buffer: vec2f screen_size.
         let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -137,14 +130,7 @@ impl TextResources {
             }],
         });
 
-        let needs_storage = features.intersects(
-            Features::STROKE_OUT
-                | Features::STROKE_IN
-                | Features::GLOW_OUT
-                | Features::GLOW_IN
-                | Features::SHADOW,
-        );
-        let storage_bind_group_layout = needs_storage.then(|| {
+        let storage_bind_group_layout = features.needs_storage().then(|| {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("klyff glyph effect storage buffer layout"),
                 entries: &[wgpu::BindGroupLayoutEntry {
@@ -159,7 +145,7 @@ impl TextResources {
                 }],
             })
         });
-        let storage_buf = needs_storage.then(|| {
+        let storage_buf = features.needs_storage().then(|| {
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("klyff glyph effect storage buffer"),
                 size: 1024,
@@ -197,6 +183,7 @@ impl TextResources {
             mapped_at_creation: false,
         });
 
+        let atlas_bind_group_layout = crate::TextureAtlas::bind_group_layout(device);
         let pipeline = msdf_pipeline(
             device,
             MsdfPipelineInput {
@@ -217,8 +204,6 @@ impl TextResources {
 
         Self {
             atlas,
-            atlas_bind_group_layout,
-            atlas_bind_group,
             uniform_buf,
             uniform_bind_group,
             vertex_buf: Vec::new(),
@@ -268,7 +253,8 @@ impl TextResources {
             let text_style_key = to_style_key(&text.style, self.enabled_features);
             for layout_run in text.text_buffer.layout_runs() {
                 for glyph in layout_run.glyphs {
-                    let Some(font_data) = load_font(font_system, glyph.font_id) else {
+                    let Some(font_data) = load_font(font_system, glyph.font_id, glyph.font_weight)
+                    else {
                         log::warn!("Font {:?} not found, skipping glyph", glyph.font_id);
                         continue;
                     };
@@ -287,7 +273,7 @@ impl TextResources {
                     ) {
                         Ok(glyph) => glyph,
                         Err(e) => {
-                            //todo: more sophisticated error handling because this will spam log
+                            //TODO: more sophisticated error handling because this will spam log
                             log::error!("Error processing glyph: {}", e);
                             continue;
                         }
@@ -296,9 +282,11 @@ impl TextResources {
                     let (msdf_em_size, region, bounds_em) = match cached_glyph {
                         CachedGlyph::EmptyGlyph => continue,
                         CachedGlyph::Rasterized { region, bounds_em } => (None, region, bounds_em),
-                        CachedGlyph::DistanceField { region, em_size, bounds_em } => {
-                            (Some(em_size), region, bounds_em)
-                        }
+                        CachedGlyph::DistanceField {
+                            region,
+                            em_size,
+                            bounds_em,
+                        } => (Some(em_size), region, bounds_em),
                     };
                     let glyph_size = bounds_em.max - bounds_em.min;
                     let glyph_w = glyph_size.x * glyph.font_size * text.scale;
@@ -562,18 +550,13 @@ impl TextResources {
                 }
             }
         }
-
-        // Recreate atlas bind group in case the atlas texture grew during glyph uploads.
-        self.atlas_bind_group = self
-            .atlas
-            .create_bind_group(device, &self.atlas_bind_group_layout);
     }
 
     pub fn render(&self, pass: &mut wgpu::RenderPass<'_>) {
         // Draw MSDF glyphs.
         if self.msdf_index_count > 0 {
             pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.atlas_bind_group, &[]);
+            pass.set_bind_group(0, self.atlas.bind_group(), &[]);
             pass.set_bind_group(1, &self.uniform_bind_group, &[]);
             if let Some(storage_bg) = &self.storage_bind_group {
                 pass.set_bind_group(2, storage_bg, &[]);
@@ -586,7 +569,7 @@ impl TextResources {
         // Draw rasterized (colour bitmap) glyphs.
         if self.rasterize_index_count > 0 {
             pass.set_pipeline(&self.rasterize_pipeline);
-            pass.set_bind_group(0, &self.atlas_bind_group, &[]);
+            pass.set_bind_group(0, self.atlas.bind_group(), &[]);
             pass.set_bind_group(1, &self.uniform_bind_group, &[]);
             pass.set_vertex_buffer(0, self.gpu_rasterize_vertex_buf.slice(..));
             pass.set_index_buffer(
@@ -598,8 +581,12 @@ impl TextResources {
     }
 }
 
-fn load_font(font_system: &mut cosmic_text::FontSystem, font_id: fontdb::ID) -> Option<FontData> {
-    let font = font_system.get_font(font_id, fontdb::Weight::NORMAL)?;
+fn load_font(
+    font_system: &mut cosmic_text::FontSystem,
+    font_id: fontdb::ID,
+    weight: fontdb::Weight,
+) -> Option<FontData> {
+    let font = font_system.get_font(font_id, weight)?;
     let face = font_system.db().face(font_id)?;
     let face_index = face.index;
     Some(FontData { font, face_index })

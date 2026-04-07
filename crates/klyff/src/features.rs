@@ -21,6 +21,17 @@ impl Features {
             Features::GRADIENT | Features::STROKE_IN_GRADIENT | Features::STROKE_OUT_GRADIENT,
         )
     }
+    pub fn needs_storage(&self) -> bool {
+        self.intersects(
+            Features::STROKE_OUT
+                | Features::STROKE_OUT_GRADIENT
+                | Features::STROKE_IN
+                | Features::STROKE_IN_GRADIENT
+                | Features::GLOW_OUT
+                | Features::GLOW_IN
+                | Features::SHADOW,
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

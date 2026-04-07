@@ -221,20 +221,11 @@ fn build_text(
     buffer.set_text(
         font_system,
         "Hello, world!",
-        &Attrs::new().family(Family::SansSerif),
+        &Attrs::new().family(Family::Name("Comic Sans MS")),
         Shaping::Advanced,
         None,
     );
     buffer.shape_until_scroll(font_system, false);
-
-    let font_id = klyff::FontId(
-        font_system
-            .db()
-            .faces()
-            .next()
-            .expect("no system fonts found")
-            .id,
-    );
 
     klyff::Text {
         text_buffer: buffer,
@@ -244,7 +235,6 @@ fn build_text(
         },
         scale: 1.0,
         style: klyff::TextStyle {
-            font: font_id,
             color: klyff::Color(glam::Vec4::ONE),
             gradient: klyff::Gradient::default(),
             stroke_out: klyff::Outline::default(),

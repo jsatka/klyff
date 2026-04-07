@@ -5,7 +5,7 @@ use skrifa::MetadataProvider;
 
 use crate::{FontId, Rect, cache::Cache};
 
-pub(crate) const DEFAULT_PPEM: f32 = 50.;
+const DEFAULT_PPEM: f32 = 50.;
 const DEFAULT_PADDING: usize = 5;
 const MIN_TEXTURE_SIZE: u32 = 256;
 
@@ -13,6 +13,8 @@ const MIN_TEXTURE_SIZE: u32 = 256;
 ///
 /// Each glyph is stored either a distance field, or rasterized bitmap in the atlas.
 pub struct TextureAtlas {
+    bind_group: wgpu::BindGroup,
+
     texture: wgpu::Texture,
     sampler: wgpu::Sampler,
     allocators: Vec<etagere::BucketedAtlasAllocator>,
@@ -179,6 +181,7 @@ impl TextureAtlas {
             usage |= wgpu::TextureUsages::COPY_SRC;
         }
         let (texture, sampler) = create_texture(device, size, usage);
+        let bind_group = Self::create_bind_group(device, &texture, &sampler);
 
         let max_size = descriptor
             .max_size
@@ -213,6 +216,7 @@ impl TextureAtlas {
             padding_y: DEFAULT_PADDING,
             allow_grow: descriptor.allow_grow,
             retain_glyphs_frame_duration: descriptor.retain_glyphs_frame_duration,
+            bind_group,
         }
     }
 
@@ -222,7 +226,7 @@ impl TextureAtlas {
     /// Binding 1 — `sampler`: a filtering sampler for the atlas.
     ///
     /// This layout is the same regardless of atlas size and can therefore be
-    /// created once and shared across both rendering pipelines.
+    /// created once and shared across rendering pipelines.
     pub fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
         device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("klyff atlas bind group layout"),
@@ -247,23 +251,19 @@ impl TextureAtlas {
         })
     }
 
-    /// Creates a bind group for the atlas's current texture and sampler.
-    ///
-    /// Must be called (and the result re-bound) whenever the atlas grows,
-    /// because growth replaces the underlying `wgpu::Texture` handle.
-    pub fn create_bind_group(
-        &self,
+    fn create_bind_group(
         device: &wgpu::Device,
-        layout: &wgpu::BindGroupLayout,
+        texture: &wgpu::Texture,
+        sampler: &wgpu::Sampler,
     ) -> wgpu::BindGroup {
-        let view = self.texture.create_view(&wgpu::TextureViewDescriptor {
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
             label: Some("klyff atlas texture view"),
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
         });
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("klyff atlas bind group"),
-            layout,
+            layout: &Self::bind_group_layout(device),
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -271,7 +271,7 @@ impl TextureAtlas {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    resource: wgpu::BindingResource::Sampler(&sampler),
                 },
             ],
         })
@@ -339,7 +339,10 @@ impl TextureAtlas {
                 let height_em = outline.height_em();
                 let bounds_em = Rect {
                     min: glam::vec2(outline.min_x_em(), outline.min_y_em()),
-                    max: glam::vec2(outline.min_x_em() + width_em, outline.min_y_em() + height_em),
+                    max: glam::vec2(
+                        outline.min_x_em() + width_em,
+                        outline.min_y_em() + height_em,
+                    ),
                 };
                 let inner_width = (width_em * self.ppem).round() as usize;
                 let inner_height = (height_em * self.ppem).round() as usize;
@@ -404,7 +407,11 @@ impl TextureAtlas {
                     },
                 );
 
-                Ok(CachedGlyph::DistanceField { region, em_size, bounds_em })
+                Ok(CachedGlyph::DistanceField {
+                    region,
+                    em_size,
+                    bounds_em,
+                })
             }
             Err(klyff_msdf::ReadGlyphOutlineError::ShouldRasterize) => {
                 let Some(swash_ref) = font.swash() else {
@@ -550,6 +557,7 @@ impl TextureAtlas {
                     self.current_size
                 );
                 let (new_texture, new_sampler) = create_texture(device, self.current_size, usage);
+                let new_bind_group = Self::create_bind_group(device, &new_texture, &new_sampler);
 
                 encoder.copy_texture_to_texture(
                     self.texture.as_image_copy(),
@@ -559,6 +567,7 @@ impl TextureAtlas {
 
                 self.texture = new_texture;
                 self.sampler = new_sampler;
+                self.bind_group = new_bind_group;
                 for allocator in self.allocators.iter_mut() {
                     allocator.grow(etagere::size2(
                         self.current_size.width as i32,
@@ -569,8 +578,12 @@ impl TextureAtlas {
         }
     }
 
-    pub(crate) fn atlas_size(&self) -> (u32, u32) {
+    pub fn atlas_size(&self) -> (u32, u32) {
         (self.texture.width(), self.texture.height())
+    }
+
+    pub fn bind_group(&self) -> &wgpu::BindGroup {
+        &self.bind_group
     }
 }
 

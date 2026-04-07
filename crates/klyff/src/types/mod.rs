@@ -12,7 +12,6 @@ pub struct Text {
 }
 
 pub struct TextStyle {
-    pub font: FontId,
     pub color: Color,
     pub gradient: Gradient,
     pub stroke_out: Outline,
