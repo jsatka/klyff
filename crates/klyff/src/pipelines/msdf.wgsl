@@ -15,7 +15,7 @@ struct VertexInput {
     // Index into storage buffer of Effect.
     @location(3) effect_index: u32,
 //#endif
-//#ifdef GRADIENT
+//#ifdef ANY_GRADIENT
     // 2D position for gradient calc.
     @location(4) gradient_pos: vec2f,
 //#endif
@@ -56,6 +56,7 @@ struct Effect {
 //#ifdef GLOW_OUT
     glow_out_color: vec4f,
     glow_out_size: f32,
+    glow_out_spread: f32,
 //#endif
 //#ifdef GLOW_IN
     glow_in_color: vec4f,
@@ -81,7 +82,7 @@ struct VertexOutput {
 //#ifdef ANY
     @location(2) @interpolate(flat) effect_index: u32,
 //#endif
-//#ifdef GRADIENT
+//#ifdef ANY_GRADIENT
     @location(3) gradient_pos: vec2f,
 //#endif
 }
@@ -107,7 +108,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
 //#ifdef ANY
     out.effect_index = in.effect_index;
 //#endif
-//#ifdef GRADIENT
+//#ifdef ANY_GRADIENT
     out.gradient_pos = in.gradient_pos;
 //#endif
     return out;
@@ -162,6 +163,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
     let true_sdf = s.a;
     let true_dist = color_to_dist(true_sdf, in.em_size);
 
+//#ifdef ANY
+    let effect = effects[in.effect_index];
+//#endif
+
     let fill_alpha = coverage(msdf, in.em_size);
     var fill_color = vec4f(1.0);
 //#ifdef COLOR
@@ -169,10 +174,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 //#endif
 //#ifdef GRADIENT
     fill_color = gradient(effect.color, effect.gradient_color, effect.gradient_direction, in.gradient_pos);
-//#endif
-
-//#ifdef ANY
-    let effect = effects[in.effect_index];
 //#endif
 
     // Composite layers back-to-front using premultiplied alpha.
@@ -216,7 +217,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 
 //#ifdef STROKE_OUT
     {
-        let stroke_cov = dist_to_cov(true_dist - effect.stroke_out_width, in.em_size);
+        let stroke_cov = dist_to_cov(true_dist - effect.stroke_out_size, in.em_size);
         var stroke_out_col = effect.stroke_out_color;
 //#endif
 //#ifdef STROKE_OUT_GRADIENT
@@ -253,7 +254,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 
 //#ifdef STROKE_IN
     {
-        let stroke_cov = dist_to_cov(true_dist + effect.stroke_out_width, in.em_size);
+        let stroke_cov = dist_to_cov(true_dist + effect.stroke_in_size, in.em_size);
         var stroke_in_col = effect.stroke_in_color;
 //#endif
 //#ifdef STROKE_IN_GRADIENT

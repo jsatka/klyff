@@ -15,3 +15,7 @@ swash.workspace = true
 log.workspace = true
 bytemuck.workspace = true
 bitflags.workspace = true
+
+[dev-dependencies]
+pollster.workspace = true
+wgpu = { workspace = true, features = ["dx12", "vulkan", "metal", "gles"] }

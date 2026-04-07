@@ -75,7 +75,7 @@ struct State {
     queue: wgpu::Queue,
     surface: wgpu::Surface<'static>,
     surface_config: wgpu::SurfaceConfiguration,
-    text_resources: klyff::TextResources,
+    text_resources: klyff::TextRenderer,
     font_system: klyff::cosmic_text::FontSystem,
     text: klyff::Text,
 }
@@ -125,7 +125,7 @@ impl State {
         };
         surface.configure(&device, &surface_config);
 
-        let text_resources = klyff::TextResources::with_all_features(
+        let text_resources = klyff::TextRenderer::with_all_features(
             &device,
             surface_format,
             klyff::TextureAtlasDescriptor::default(),
@@ -228,61 +228,48 @@ fn build_text(
     );
     buffer.shape_until_scroll(font_system, false);
 
-    let font_id = klyff::FontId(
-        font_system
-            .db()
-            .faces()
-            .next()
-            .expect("no system fonts found")
-            .id,
-    );
-
     klyff::Text {
         text_buffer: buffer,
-        region: klyff::Rect {
-            min: glam::vec2(40.0, 40.0),
-            max: glam::vec2(width - 40.0, height - 40.0),
-        },
+        region: klyff::Rect::from_xywh(40.0, 40.0, width - 80.0, height - 80.0),
         scale: 1.0,
         style: klyff::TextStyle {
-            font: font_id,
             // White-to-gold vertical gradient on the fill.
-            color: klyff::Color(glam::vec4(1.0, 1.0, 1.0, 1.0)),
+            color: klyff::Color::WHITE,
             gradient: klyff::Gradient {
-                second_color: klyff::Color(glam::vec4(1.0, 0.8, 0.2, 1.0)),
+                second_color: klyff::Color::from_hex(0xFFCC33),
                 direction: glam::vec2(0.0, 1.0),
             },
             // Red outer stroke with a slight orange gradient.
             stroke_out: klyff::Outline {
-                color: klyff::Color(glam::vec4(0.9, 0.1, 0.1, 1.0)),
+                color: klyff::Color::from_rgb(0.9, 0.1, 0.1),
                 gradient: klyff::Gradient {
-                    second_color: klyff::Color(glam::vec4(1.0, 0.4, 0.0, 1.0)),
+                    second_color: klyff::Color::from_rgb(1.0, 0.4, 0.0),
                     direction: glam::vec2(0.0, 1.0),
                 },
                 width: 0.12,
             },
             // Thin dark inner stroke for crispness.
             stroke_in: klyff::Outline {
-                color: klyff::Color(glam::vec4(0.1, 0.05, 0.0, 0.8)),
+                color: klyff::Color::from_rgba(0.1, 0.05, 0.0, 0.8),
                 gradient: klyff::Gradient::default(),
                 width: 0.04,
             },
             // Soft cyan outer glow.
             glow_out: klyff::Glow {
-                color: klyff::Color(glam::vec4(0.0, 0.8, 1.0, 0.6)),
+                color: klyff::Color::from_rgba(0.0, 0.8, 1.0, 0.6),
                 size: 0.35,
                 spread: 0.0,
             },
             // Warm inner glow.
             glow_in: klyff::Glow {
-                color: klyff::Color(glam::vec4(1.0, 0.95, 0.6, 0.4)),
+                color: klyff::Color::from_rgba(1.0, 0.95, 0.6, 0.4),
                 size: 0.2,
                 spread: 0.1,
             },
             // Soft drop shadow offset down-right.
             shadow: klyff::Shadow {
-                color: klyff::Color(glam::vec4(0.0, 0.0, 0.0, 0.7)),
-                dir: glam::vec2(0.08, 0.08),
+                color: klyff::Color::from_rgba(0.0, 0.0, 0.0, 0.7),
+                direction: glam::vec2(0.08, 0.08),
                 size: 0.25,
                 spread: 0.0,
             },

@@ -1,6 +1,14 @@
 use crate::types::{Color, Glow, Gradient, Outline, Shadow, TextStyle};
 
 bitflags::bitflags! {
+    /// Text renderer feature flags.
+    ///
+    /// # Remarks
+    /// This struct determines what features to enable during pipeline creation. Unneeded features
+    /// are disabled at the shader level to avoid unnecessary rendering cost.
+    ///
+    /// All styles specified in [`super::TextStyle`] that are not enabled in the feature flags is
+    /// ignored.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct Features: u32 {
         const COLOR = 1 << 0;
@@ -16,21 +24,16 @@ bitflags::bitflags! {
 }
 
 impl Features {
+    /// Whether any gradient feature is enabled.
     pub fn gradient_enabled(&self) -> bool {
         self.intersects(
             Features::GRADIENT | Features::STROKE_IN_GRADIENT | Features::STROKE_OUT_GRADIENT,
         )
     }
-    pub fn needs_storage(&self) -> bool {
-        self.intersects(
-            Features::STROKE_OUT
-                | Features::STROKE_OUT_GRADIENT
-                | Features::STROKE_IN
-                | Features::STROKE_IN_GRADIENT
-                | Features::GLOW_OUT
-                | Features::GLOW_IN
-                | Features::SHADOW,
-        )
+
+    /// Whether the enabled features require a storage buffer.
+    pub(crate) fn needs_storage(&self) -> bool {
+        !self.is_empty()
     }
 }
 
@@ -80,13 +83,13 @@ pub(crate) fn to_style_key(style: &TextStyle, enb: Features) -> TextStyleKey {
     }
 }
 
-/// Write per-glyph effect data to `write`, matching the WGSL `Effect` struct layout.
-///
-/// Only fields corresponding to enabled `feat` flags are emitted. Each field is
-/// written at its natural WGSL alignment (vec4f → 16, vec2f → 8, f32 → 4).
-/// The struct is padded to a multiple of 16 bytes at the end so that an
-/// `array<Effect>` in the storage buffer has the correct element stride.
+/// Write effect data to `write`, matching the WGSL `Effect` struct layout.
 pub(crate) fn write_style_to_buf(style: &TextStyle, feat: Features, write: &mut Vec<u8>) {
+    // Only fields corresponding to enabled `feat` flags are emitted. Each field is
+    // written at its natural WGSL alignment (vec4f → 16, vec2f → 8, f32 → 4).
+    // The struct is padded to a multiple of 16 bytes at the end so that an
+    // `array<Effect>` in the storage buffer has the correct element stride.
+
     fn align_to(buf: &mut Vec<u8>, align: usize) {
         let rem = buf.len() % align;
         if rem != 0 {
@@ -150,6 +153,7 @@ pub(crate) fn write_style_to_buf(style: &TextStyle, feat: Features, write: &mut 
     if feat.contains(Features::GLOW_OUT) {
         push_color!(style.glow_out.color);
         push_f32!(style.glow_out.size);
+        push_f32!(style.glow_out.spread);
     }
     if feat.contains(Features::GLOW_IN) {
         push_color!(style.glow_in.color);
@@ -158,7 +162,7 @@ pub(crate) fn write_style_to_buf(style: &TextStyle, feat: Features, write: &mut 
     }
     if feat.contains(Features::SHADOW) {
         push_color!(style.shadow.color);
-        push_vec2!(style.shadow.dir);
+        push_vec2!(style.shadow.direction);
         push_f32!(style.shadow.size);
         push_f32!(style.shadow.spread);
     }

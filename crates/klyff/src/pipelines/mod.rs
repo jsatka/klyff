@@ -1,19 +1,19 @@
 use crate::{
-    Features, VertexData, VertexDataWithStorage,
-    types::{VertexDataRasterized, VertexDataWithStorageAndGradient},
+    Features,
+    types::{VertexData, VertexDataRasterized, VertexDataWithStorage, VertexDataWithStorageAndGradient},
 };
 
+#[non_exhaustive]
 pub struct MsdfPipelineInput<'a> {
     pub atlas_bind_group_layout: &'a wgpu::BindGroupLayout,
     pub storage_buffer_layout: Option<&'a wgpu::BindGroupLayout>,
     pub surface_format: wgpu::TextureFormat,
-    pub(crate) _private_marker: (),
 }
 
+#[non_exhaustive]
 pub struct RasterizedPipelineInput<'a> {
     pub atlas_bind_group_layout: &'a wgpu::BindGroupLayout,
     pub surface_format: wgpu::TextureFormat,
-    pub(crate) _private_marker: (),
 }
 
 const ATTRIBUTES: [wgpu::VertexAttribute; 5] = [
@@ -196,6 +196,7 @@ pub fn preprocess(source: &str, features: Features) -> String {
                 "ANY" => features.is_empty(),
                 "COLOR" => !features.intersects(Features::COLOR | Features::GRADIENT),
                 "GRADIENT" => !features.contains(Features::GRADIENT),
+                "ANY_GRADIENT" => !features.gradient_enabled(),
                 "STROKE_OUT" => {
                     !features.intersects(Features::STROKE_OUT | Features::STROKE_OUT_GRADIENT)
                 }
@@ -218,4 +219,97 @@ pub fn preprocess(source: &str, features: Features) -> String {
     }
 
     output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::TextureAtlas;
+
+    async fn request_device() -> Option<(wgpu::Device, wgpu::Queue)> {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::None,
+                compatible_surface: None,
+                force_fallback_adapter: false,
+            })
+            .await
+            .ok()?;
+        adapter
+            .request_device(&wgpu::DeviceDescriptor::default())
+            .await
+            .ok()
+    }
+
+    fn storage_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        })
+    }
+
+    fn compile_msdf(device: &wgpu::Device, features: Features) {
+        let atlas_layout = TextureAtlas::bind_group_layout(device);
+        let storage_layout = features
+            .needs_storage()
+            .then(|| storage_bind_group_layout(device));
+        msdf_pipeline(
+            device,
+            MsdfPipelineInput {
+                atlas_bind_group_layout: &atlas_layout,
+                storage_buffer_layout: storage_layout.as_ref(),
+                surface_format: wgpu::TextureFormat::Bgra8UnormSrgb,
+            },
+            features,
+        );
+    }
+
+    macro_rules! msdf_test {
+        ($name:ident, $features:expr) => {
+            #[test]
+            fn $name() {
+                let Some((device, _)) = pollster::block_on(request_device()) else {
+                    return;
+                };
+                compile_msdf(&device, $features);
+            }
+        };
+    }
+
+    msdf_test!(msdf_empty, Features::empty());
+    msdf_test!(msdf_color, Features::COLOR);
+    msdf_test!(msdf_gradient, Features::GRADIENT);
+    msdf_test!(msdf_stroke_out, Features::STROKE_OUT);
+    msdf_test!(msdf_stroke_out_gradient, Features::STROKE_OUT | Features::STROKE_OUT_GRADIENT);
+    msdf_test!(msdf_stroke_in, Features::STROKE_IN);
+    msdf_test!(msdf_stroke_in_gradient, Features::STROKE_IN | Features::STROKE_IN_GRADIENT);
+    msdf_test!(msdf_glow_out, Features::GLOW_OUT);
+    msdf_test!(msdf_glow_in, Features::GLOW_IN);
+    msdf_test!(msdf_shadow, Features::SHADOW);
+    msdf_test!(msdf_all, Features::all());
+
+    #[test]
+    fn rasterized_pipeline_compiles() {
+        let Some((device, _)) = pollster::block_on(request_device()) else {
+            return;
+        };
+        let atlas_layout = TextureAtlas::bind_group_layout(&device);
+        rasterized_pipeline(
+            &device,
+            RasterizedPipelineInput {
+                atlas_bind_group_layout: &atlas_layout,
+                surface_format: wgpu::TextureFormat::Bgra8UnormSrgb,
+            },
+        );
+    }
 }
