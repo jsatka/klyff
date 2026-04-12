@@ -48,10 +48,15 @@ pub(crate) struct TextStyleKey {
     pub(crate) shadow: Option<Shadow>,
 }
 
-pub(crate) fn to_style_key(style: &TextStyle, enb: Features) -> TextStyleKey {
+pub(crate) fn to_style_key(
+    style: &TextStyle,
+    enb: Features,
+    max_outer_radius: f32,
+) -> TextStyleKey {
     fn feat<T>(feature: Features, if_contain: Features, then_val: T) -> Option<T> {
         feature.contains(if_contain).then_some(then_val)
     }
+    let cap = |v: f32| v.clamp(-max_outer_radius, max_outer_radius);
     TextStyleKey {
         color: feat(enb, Features::COLOR, style.color),
         gradient: feat(enb, Features::GRADIENT, style.gradient),
@@ -59,6 +64,7 @@ pub(crate) fn to_style_key(style: &TextStyle, enb: Features) -> TextStyleKey {
             enb,
             Features::STROKE_OUT,
             Outline {
+                width: cap(style.stroke_out.width),
                 gradient: feat(
                     enb,
                     Features::STROKE_OUT_GRADIENT,
@@ -77,14 +83,37 @@ pub(crate) fn to_style_key(style: &TextStyle, enb: Features) -> TextStyleKey {
                 ..style.stroke_in
             },
         ),
-        glow_out: feat(enb, Features::GLOW_OUT, style.glow_out),
+        glow_out: feat(
+            enb,
+            Features::GLOW_OUT,
+            Glow {
+                size: cap(style.glow_out.size),
+                ..style.glow_out
+            },
+        ),
         glow_in: feat(enb, Features::GLOW_IN, style.glow_in),
-        shadow: feat(enb, Features::SHADOW, style.shadow),
+        shadow: feat(
+            enb,
+            Features::SHADOW,
+            Shadow {
+                size: cap(style.shadow.size),
+                ..style.shadow
+            },
+        ),
     }
 }
 
 /// Write effect data to `write`, matching the WGSL `Effect` struct layout.
-pub(crate) fn write_style_to_buf(style: &TextStyle, feat: Features, write: &mut Vec<u8>) {
+///
+/// `max_outer_radius` caps outer-effect radii (stroke_out, glow_out, shadow) so
+/// they never exceed what the atlas padding can encode.  Pass the value returned
+/// by `em_size * region.padding_x / atlas.ppem()`.
+pub(crate) fn write_style_to_buf(
+    style: &TextStyle,
+    feat: Features,
+    write: &mut Vec<u8>,
+    max_outer_radius: f32,
+) {
     // Only fields corresponding to enabled `feat` flags are emitted. Each field is
     // written at its natural WGSL alignment (vec4f → 16, vec2f → 8, f32 → 4).
     // The struct is padded to a multiple of 16 bytes at the end so that an
@@ -134,9 +163,11 @@ pub(crate) fn write_style_to_buf(style: &TextStyle, feat: Features, write: &mut 
         push_color!(style.gradient.second_color);
         push_vec2!(style.gradient.direction);
     }
+    let cap = |v: f32| v.clamp(-max_outer_radius, max_outer_radius);
+
     if feat.intersects(Features::STROKE_OUT | Features::STROKE_OUT_GRADIENT) {
         push_color!(style.stroke_out.color);
-        push_f32!(style.stroke_out.width);
+        push_f32!(cap(style.stroke_out.width));
     }
     if feat.contains(Features::STROKE_OUT_GRADIENT) {
         push_color!(style.stroke_out.gradient.second_color);
@@ -152,7 +183,7 @@ pub(crate) fn write_style_to_buf(style: &TextStyle, feat: Features, write: &mut 
     }
     if feat.contains(Features::GLOW_OUT) {
         push_color!(style.glow_out.color);
-        push_f32!(style.glow_out.size);
+        push_f32!(cap(style.glow_out.size));
         push_f32!(style.glow_out.spread);
     }
     if feat.contains(Features::GLOW_IN) {
@@ -163,7 +194,7 @@ pub(crate) fn write_style_to_buf(style: &TextStyle, feat: Features, write: &mut 
     if feat.contains(Features::SHADOW) {
         push_color!(style.shadow.color);
         push_vec2!(style.shadow.direction);
-        push_f32!(style.shadow.size);
+        push_f32!(cap(style.shadow.size));
         push_f32!(style.shadow.spread);
     }
 

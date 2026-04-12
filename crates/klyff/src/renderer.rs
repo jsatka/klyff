@@ -10,7 +10,7 @@ use crate::{
     },
 };
 
-pub struct TextResources {
+pub struct TextRenderer {
     atlas: atlas::TextureAtlas,
 
     /// Uniform buffer holding `[screen_width_f32, screen_height_f32]`.
@@ -49,7 +49,7 @@ struct EffectStorageBuffer {
     index_lookup: Vec<(TextStyleKey, usize)>,
 }
 
-impl TextResources {
+impl TextRenderer {
     pub fn new(
         device: &wgpu::Device,
         surface_format: wgpu::TextureFormat,
@@ -190,7 +190,6 @@ impl TextResources {
                 atlas_bind_group_layout: &atlas_bind_group_layout,
                 storage_buffer_layout: storage_bind_group_layout.as_ref(),
                 surface_format,
-                _private_marker: (),
             },
         );
         let rasterize_pipeline = rasterized_pipeline(
@@ -198,7 +197,6 @@ impl TextResources {
             RasterizedPipelineInput {
                 atlas_bind_group_layout: &atlas_bind_group_layout,
                 surface_format,
-                _private_marker: (),
             },
         );
 
@@ -235,6 +233,7 @@ impl TextResources {
         surface_size: (u32, u32),
         texts: impl IntoIterator<Item = &'a Text>,
     ) {
+        self.atlas.start_of_frame();
         self.vertex_buf.clear();
         self.index_buf.clear();
         self.rasterize_vertex_buf.clear();
@@ -250,23 +249,17 @@ impl TextResources {
         let mut rasterized_vertex_buf_index = 0;
 
         for text in texts {
-            let text_style_key = to_style_key(&text.style, self.enabled_features);
             for layout_run in text.text_buffer.layout_runs() {
                 for glyph in layout_run.glyphs {
-                    let Some(font_data) = load_font(font_system, glyph.font_id, glyph.font_weight)
-                    else {
+                    let Some(font_data) = FontData::from_glyph(font_system, glyph) else {
                         log::warn!("Font {:?} not found, skipping glyph", glyph.font_id);
                         continue;
                     };
-
                     let cached_glyph = match self.atlas.retrieve_or_generate_glyph(
-                        GlyphKey {
-                            font: crate::types::FontId(glyph.font_id),
-                            font_size: (glyph.font_size * 10.0).round() as u32,
-                            id: glyph.glyph_id,
-                        },
+                        GlyphKey::from_glyph(&glyph),
                         &font_data,
                         &mut self.msdf_generator,
+                        text.atlas_padding,
                         &device,
                         &queue,
                         cmd_encoder,
@@ -291,7 +284,7 @@ impl TextResources {
                     let glyph_size = bounds_em.max - bounds_em.min;
                     let glyph_w = glyph_size.x * glyph.font_size * text.scale;
                     let glyph_h = glyph_size.y * glyph.font_size * text.scale;
-                    let (atlas_width, atlas_height) = self.atlas.atlas_size();
+                    let (atlas_width, atlas_height, _) = self.atlas.atlas_size();
 
                     // Convert from font space (Y-up, pen origin) to screen space (Y-down).
                     let pen_x = text.region.min.x + (glyph.x + glyph.x_offset) * text.scale;
@@ -300,38 +293,64 @@ impl TextResources {
                     let glyph_x = pen_x + bounds_em.min.x * glyph.font_size * text.scale;
                     let glyph_y = pen_y - bounds_em.max.y * glyph.font_size * text.scale;
 
+                    // For MSDF glyphs, expand the screen rect and UV to include the atlas
+                    // padding so that outer effects (glow, stroke, shadow) have room to render
+                    // beyond the tight glyph outline.
+                    let (rect, uv) = if msdf_em_size.is_some() {
+                        let ppem = self.atlas.ppem();
+                        let expand_x =
+                            region.padding_x as f32 / ppem * glyph.font_size * text.scale;
+                        let expand_y =
+                            region.padding_y as f32 / ppem * glyph.font_size * text.scale;
+                        (
+                            Rect {
+                                min: glam::vec2(glyph_x - expand_x, glyph_y - expand_y),
+                                max: glam::vec2(
+                                    glyph_x + glyph_w + expand_x,
+                                    glyph_y + glyph_h + expand_y,
+                                ),
+                            },
+                            Rect {
+                                min: glam::vec2(
+                                    region.min_x as f32 / atlas_width as f32,
+                                    region.min_y as f32 / atlas_height as f32,
+                                ),
+                                max: glam::vec2(
+                                    (region.min_x + region.width) as f32 / atlas_width as f32,
+                                    (region.min_y + region.height) as f32 / atlas_height as f32,
+                                ),
+                            },
+                        )
+                    } else {
+                        (
+                            Rect {
+                                min: glam::vec2(glyph_x, glyph_y),
+                                max: glam::vec2(glyph_x + glyph_w, glyph_y + glyph_h),
+                            },
+                            Rect {
+                                min: glam::vec2(
+                                    region.inner_x() as f32 / atlas_width as f32,
+                                    region.inner_y() as f32 / atlas_height as f32,
+                                ),
+                                max: glam::vec2(
+                                    (region.inner_x() + region.inner_width()) as f32
+                                        / atlas_width as f32,
+                                    (region.inner_y() + region.inner_height()) as f32
+                                        / atlas_height as f32,
+                                ),
+                            },
+                        )
+                    };
+
                     let mut finished_glyph = Glyph {
-                        rect: Rect {
-                            min: glam::vec2(glyph_x, glyph_y),
-                            max: glam::vec2(glyph_x + glyph_w, glyph_y + glyph_h),
-                        },
-                        uv: Rect {
-                            min: glam::vec2(
-                                region.inner_x() as f32 / atlas_width as f32,
-                                region.inner_y() as f32 / atlas_height as f32,
-                            ),
-                            max: glam::vec2(
-                                (region.inner_x() + region.inner_width()) as f32
-                                    / atlas_width as f32,
-                                (region.inner_y() + region.inner_height()) as f32
-                                    / atlas_height as f32,
-                            ),
-                        },
+                        rect,
+                        uv,
                         layer: region.layer,
                         style_override: None,
                     };
                     if let Some(map) = &text.per_glyph_effect {
                         finished_glyph = map(finished_glyph);
                     }
-
-                    // Keep the override alive for the rest of this glyph's scope.
-                    let style_override_owned = finished_glyph.style_override.take();
-                    let (glyph_style_key, style): (TextStyleKey, &TextStyle) =
-                        if let Some(so) = &style_override_owned {
-                            (to_style_key(so, self.enabled_features), so)
-                        } else {
-                            (text_style_key.clone(), &text.style)
-                        };
 
                     let uvws = [
                         glam::vec3(
@@ -362,9 +381,31 @@ impl TextResources {
                         glam::vec2(finished_glyph.rect.max.x, finished_glyph.rect.max.y),
                     ];
 
-                    if let Some(em_size) = msdf_em_size
+                    if let Some(_em_size) = msdf_em_size
                         && let Some(storage_buf) = self.storage_buf.as_mut()
                     {
+                        // Cap outer effect radii so they never exceed the atlas padding.
+                        // Radii larger than the padding would try to render in SDF data
+                        // that doesn't exist, producing visual artifacts.
+                        let pixels_per_em = glyph.font_size * text.scale;
+                        let max_outer_radius =
+                            pixels_per_em * region.padding_x as f32 / self.atlas.ppem();
+
+                        let style_override_owned = finished_glyph.style_override.take();
+                        let (glyph_style_key, style): (TextStyleKey, &TextStyle) = if let Some(so) =
+                            &style_override_owned
+                        {
+                            (
+                                to_style_key(so, self.enabled_features, max_outer_radius),
+                                so,
+                            )
+                        } else {
+                            (
+                                to_style_key(&text.style, self.enabled_features, max_outer_radius),
+                                &text.style,
+                            )
+                        };
+
                         let existing_index = storage_buf
                             .index_lookup
                             .iter()
@@ -373,9 +414,10 @@ impl TextResources {
                             index
                         } else {
                             write_style_to_buf(
-                                &style,
+                                style,
                                 self.enabled_features,
                                 &mut storage_buf.write,
+                                max_outer_radius,
                             );
                             storage_buf
                                 .index_lookup
@@ -385,13 +427,16 @@ impl TextResources {
                         };
 
                         if self.enabled_features.gradient_enabled() {
+                            let grad_region = text.gradient_region.unwrap_or(text.region);
+                            let grad_size = glam::vec2(grad_region.width(), grad_region.height());
                             for (uvw, screen_pos) in std::iter::zip(uvws, positions) {
+                                let gradient_pos = (screen_pos - grad_region.min) / grad_size;
                                 let vertex = VertexDataWithStorageAndGradient {
                                     uvw,
                                     screen_pos,
                                     effect_index: index as u32,
-                                    em_size,
-                                    gradient_pos: glam::vec2(0.0, 0.0),
+                                    em_size: pixels_per_em,
+                                    gradient_pos,
                                 };
                                 self.vertex_buf
                                     .extend(bytemuck::cast_slice::<_, u8>(&[vertex]));
@@ -402,7 +447,7 @@ impl TextResources {
                                     uvw,
                                     screen_pos,
                                     effect_index: index as u32,
-                                    em_size,
+                                    em_size: pixels_per_em,
                                 };
                                 self.vertex_buf
                                     .extend(bytemuck::cast_slice::<_, u8>(&[vertex]));
@@ -419,12 +464,13 @@ impl TextResources {
                         ]);
                         vertex_buf_index += 4;
                     } else {
-                        if let Some(em_size) = msdf_em_size {
+                        if msdf_em_size.is_some() {
+                            let pixels_per_em = glyph.font_size * text.scale;
                             for (uvw, screen_pos) in std::iter::zip(uvws, positions) {
                                 let vertex = VertexData {
                                     uvw,
                                     screen_pos,
-                                    em_size,
+                                    em_size: pixels_per_em,
                                 };
                                 self.vertex_buf
                                     .extend(bytemuck::cast_slice::<_, u8>(&[vertex]));
@@ -553,7 +599,6 @@ impl TextResources {
     }
 
     pub fn render(&self, pass: &mut wgpu::RenderPass<'_>) {
-        // Draw MSDF glyphs.
         if self.msdf_index_count > 0 {
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, self.atlas.bind_group(), &[]);
@@ -566,7 +611,6 @@ impl TextResources {
             pass.draw_indexed(0..self.msdf_index_count, 0, 0..1);
         }
 
-        // Draw rasterized (colour bitmap) glyphs.
         if self.rasterize_index_count > 0 {
             pass.set_pipeline(&self.rasterize_pipeline);
             pass.set_bind_group(0, self.atlas.bind_group(), &[]);
@@ -579,17 +623,6 @@ impl TextResources {
             pass.draw_indexed(0..self.rasterize_index_count, 0, 0..1);
         }
     }
-}
-
-fn load_font(
-    font_system: &mut cosmic_text::FontSystem,
-    font_id: fontdb::ID,
-    weight: fontdb::Weight,
-) -> Option<FontData> {
-    let font = font_system.get_font(font_id, weight)?;
-    let face = font_system.db().face(font_id)?;
-    let face_index = face.index;
-    Some(FontData { font, face_index })
 }
 
 /// Upload `data` into GPU buffer, creating a new buffer if run out of space.

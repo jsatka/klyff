@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-pub struct Cache<K, V> {
+pub(super) struct Cache<K, V> {
     current_tick: u64,
 
     /// Storage of key-value pair and the tick at which it was last used.

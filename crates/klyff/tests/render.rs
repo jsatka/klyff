@@ -57,6 +57,8 @@ fn make_text(font_system: &mut klyff::cosmic_text::FontSystem, style: TextStyle)
         scale: 1.0,
         style,
         per_glyph_effect: None,
+        atlas_padding: None,
+        gradient_region: None,
     }
 }
 

@@ -31,9 +31,7 @@ impl ApplicationHandler for App {
         }
         let window = Arc::new(
             event_loop
-                .create_window(
-                    Window::default_attributes().with_title("klyff – all features"),
-                )
+                .create_window(Window::default_attributes().with_title("klyff – all features"))
                 .unwrap(),
         );
         self.state = Some(State::new(window).block_on());
@@ -246,34 +244,36 @@ fn build_text(
                     second_color: klyff::Color::from_rgb(1.0, 0.4, 0.0),
                     direction: glam::vec2(0.0, 1.0),
                 },
-                width: 0.12,
+                width: 3.0,
             },
             // Thin dark inner stroke for crispness.
             stroke_in: klyff::Outline {
-                color: klyff::Color::from_rgba(0.1, 0.05, 0.0, 0.8),
+                color: klyff::Color::from_rgb(0.1, 0.05, 0.0),
                 gradient: klyff::Gradient::default(),
-                width: 0.04,
+                width: 1.0,
             },
             // Soft cyan outer glow.
             glow_out: klyff::Glow {
                 color: klyff::Color::from_rgba(0.0, 0.8, 1.0, 0.6),
-                size: 0.35,
+                size: 3.0,
                 spread: 0.0,
             },
             // Warm inner glow.
             glow_in: klyff::Glow {
-                color: klyff::Color::from_rgba(1.0, 0.95, 0.6, 0.4),
-                size: 0.2,
-                spread: 0.1,
+                color: klyff::Color::from_rgba(0.0, 0.8, 0.0, 0.6),
+                size: 0.5,
+                spread: 0.0,
             },
             // Soft drop shadow offset down-right.
             shadow: klyff::Shadow {
                 color: klyff::Color::from_rgba(0.0, 0.0, 0.0, 0.7),
-                direction: glam::vec2(0.08, 0.08),
-                size: 0.25,
+                direction: glam::vec2(3.0, 3.0),
+                size: 1.0,
                 spread: 0.0,
             },
         },
         per_glyph_effect: None,
+        atlas_padding: None,
+        gradient_region: None,
     }
 }

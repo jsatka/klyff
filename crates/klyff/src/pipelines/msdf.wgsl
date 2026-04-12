@@ -133,7 +133,7 @@ fn color_to_dist(color: f32, em_size: f32) -> f32 {
 }
 
 fn dist_smooth_to_cov(dist: f32, size: f32, spread: f32) -> f32 {
-    let choke_dist = spread * size;
+    let choke_dist = 0.0;
     let t = 1.0 - clamp((dist - choke_dist) / max(size - choke_dist, 0.001), 0.0, 1.0);
     return t;
 }
@@ -155,6 +155,12 @@ fn gradient(base: vec4f, over: vec4f, dir: vec2f, gradient_pos: vec2f) -> vec4f 
     return base + (over - base) * intensity;
 }
 
+fn blend_premult(dst: vec4f, src: vec4f) -> vec4f {
+    let rgb = src.rgb * src.a + dst.rgb * (1 - src.a);
+    let a = src.a + dst.a * (1 - src.a);
+    return vec4(rgb, a);
+}
+
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4f {
     let s = sample(atlas, atlas_sampler, in.uvw);
@@ -167,8 +173,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
     let effect = effects[in.effect_index];
 //#endif
 
-    let fill_alpha = coverage(msdf, in.em_size);
     var fill_color = vec4f(1.0);
+
 //#ifdef COLOR
     fill_color = effect.color;
 //#endif
@@ -176,100 +182,88 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
     fill_color = gradient(effect.color, effect.gradient_color, effect.gradient_direction, in.gradient_pos);
 //#endif
 
-    // Composite layers back-to-front using premultiplied alpha.
-    // over(back, front): out_pre = front_pre + back_pre * (1 - front.a)
-    //                    out.a   = front.a   + back.a   * (1 - front.a)
-    var out_pre = vec3f(0.0);
-    var out_a   = 0.0;
-
-//#ifdef SHADOW
-    {
-        // Convert shadow_direction from screen pixels to UV space.
-        let shadow_dir = effect.shadow_direction;
-        let uv_dx = vec2f(dpdx(in.uvw.x), dpdx(in.uvw.y));
-        let uv_dy = vec2f(dpdy(in.uvw.x), dpdy(in.uvw.y));
-        let shadow_uv_offset = uv_dx * shadow_dir.x + uv_dy * shadow_dir.y;
-
-        let sh = sample(atlas, atlas_sampler, vec3f(in.uvw.xy - shadow_uv_offset, in.uvw.z));
-
-        let shadow_dist = color_to_dist(sh.a, in.em_size);
-        let sh_cov = dist_smooth_to_cov(shadow_dist, effect.shadow_size, effect.shadow_spread);
-
-        let sa = sh_cov * (1.0 - fill_alpha) * effect.shadow_color.a;
-        let sh_pre = effect.shadow_color.rgb * sa;
-
-        out_pre = sh_pre + out_pre * (1.0 - sa);
-        out_a   = sa     + out_a   * (1.0 - sa);
-    }
-//#endif
-
-//#ifdef GLOW_OUT
-    {
-        let glow_cov = dist_smooth_to_cov(true_dist, effect.glow_out_size, effect.glow_out_spread);
-
-        let ga      = glow_cov * (1.0 - fill_alpha) * effect.glow_out_color.a;
-        let glo_pre = effect.glow_out_color.rgb * ga;
-
-        out_pre = glo_pre + out_pre * (1.0 - ga);
-        out_a   = ga      + out_a   * (1.0 - ga);
-    }
-//#endif
-
-//#ifdef STROKE_OUT
-    {
-        let stroke_cov = dist_to_cov(true_dist - effect.stroke_out_size, in.em_size);
-        var stroke_out_col = effect.stroke_out_color;
-//#endif
-//#ifdef STROKE_OUT_GRADIENT
-        stroke_out_col = gradient(stroke_out_col, effect.stroke_out_gradient_color, effect.stroke_out_gradient_direction, in.gradient_pos);
-//#endif
-//#ifdef STROKE_OUT
-        let sa      = stroke_cov * (1.0 - fill_alpha) * stroke_out_col.a;
-        let str_pre = stroke_out_col.rgb * sa;
-
-        out_pre = str_pre + out_pre * (1.0 - sa);
-        out_a   = sa      + out_a   * (1.0 - sa);
-    }
-//#endif
-
-    {
-        let fa      = fill_alpha * fill_color.a;
-        let fil_pre = fill_color.rgb * fa;
-
-        out_pre = fil_pre + out_pre * (1.0 - fa);
-        out_a   = fa      + out_a   * (1.0 - fa);
-    }
-
-//#ifdef GLOW_IN
-    {
-        let glow_cov = dist_smooth_to_cov(-true_dist, effect.glow_in_size, effect.glow_in_spread);
-
-        let ga      = fill_alpha * glow_cov * effect.glow_in_color.a;
-        let gli_pre = effect.glow_in_color.rgb * ga;
-
-        out_pre = gli_pre + out_pre * (1.0 - ga);
-        out_a   = ga      + out_a   * (1.0 - ga);
-    }
-//#endif
+    var out = vec4f(0.0);
+    var shadow_out = vec4f(0.0);
+    var composite_mask = 0.0;
+    var expand_out_dist = 0.0;
+    var expand_in_dist = 0.0;
 
 //#ifdef STROKE_IN
     {
-        let stroke_cov = dist_to_cov(true_dist + effect.stroke_in_size, in.em_size);
+        let stroke_cov = (1 - dist_to_cov(true_dist - effect.stroke_in_size, in.em_size)) * coverage(msdf, in.em_size);
         var stroke_in_col = effect.stroke_in_color;
+        expand_in_dist += effect.stroke_in_size;
 //#endif
 //#ifdef STROKE_IN_GRADIENT
         stroke_in_col = gradient(stroke_in_col, effect.stroke_in_gradient_color, effect.stroke_in_gradient_direction, in.gradient_pos);
 //#endif
 //#ifdef STROKE_IN
-        let sa      = fill_alpha * stroke_cov * stroke_in_col.a;
-        let str_pre = stroke_in_col.rgb * sa;
-
-        out_pre = str_pre + out_pre * (1.0 - sa);
-        out_a   = sa      + out_a   * (1.0 - sa);
+        let str_composite_mask = stroke_cov * (1.0 - composite_mask);
+        composite_mask = min(composite_mask + str_composite_mask, 1.0);
+        stroke_in_col.a = stroke_in_col.a * str_composite_mask;
+        out = blend_premult(out, stroke_in_col);
     }
 //#endif
 
-    // Convert premultiplied to straight alpha for ALPHA_BLENDING blend state.
-    let out_rgb = out_pre / max(out_a, 0.0001);
-    return vec4f(out_rgb + 0.3, out_a + 0.3);
+    var xd = 0.0;
+    {
+        let fill_composite_mask = coverage(msdf, in.em_size) * (1.0 - composite_mask);
+        composite_mask = min(composite_mask + fill_composite_mask, 1.0);
+        fill_color.a = fill_color.a * fill_composite_mask;
+        out = blend_premult(out, fill_color);
+        xd = fill_composite_mask;
+    }
+
+//#ifdef STROKE_OUT
+    {
+        let stroke_cov = dist_to_cov(true_dist + effect.stroke_out_size, in.em_size);
+        var stroke_out_col = effect.stroke_out_color;
+        expand_out_dist += effect.stroke_out_size;
+//#endif
+//#ifdef STROKE_OUT_GRADIENT
+        stroke_out_col = gradient(stroke_out_col, effect.stroke_out_gradient_color, effect.stroke_out_gradient_direction, in.gradient_pos);
+//#endif
+//#ifdef STROKE_OUT
+        let str_composite_mask = stroke_cov * (1.0 - composite_mask);
+        composite_mask = min(composite_mask + str_composite_mask, 1.0);
+        stroke_out_col.a = stroke_out_col.a * str_composite_mask;
+        out = blend_premult(out, stroke_out_col);
+    }
+//#endif
+
+//#ifdef GLOW_IN
+    {
+        let glow_mask = dist_to_cov(true_dist - expand_in_dist, in.em_size);
+        let glow_cov = dist_smooth_to_cov(true_dist - expand_in_dist - effect.glow_in_size, effect.glow_in_size, effect.glow_in_spread);
+        var glow_col = effect.glow_in_color;
+        glow_col.a = glow_col.a * glow_cov * glow_mask;
+        out = blend_premult(out, glow_col);
+    }
+//#endif
+
+//#ifdef GLOW_OUT
+    {
+        let glow_mask = 1.0 - dist_to_cov(true_dist + expand_out_dist, in.em_size);
+        let glow_cov = 1.0 - dist_smooth_to_cov(true_dist + expand_out_dist + effect.glow_out_size, effect.glow_out_size, effect.glow_out_spread);
+        var glow_col = effect.glow_out_color;
+        glow_col.a = glow_col.a * glow_cov * glow_mask;
+        out = blend_premult(out, glow_col);
+    }
+//#endif
+
+//#ifdef SHADOW
+    {
+        let uv_dx = vec2f(dpdx(in.uvw.x), dpdx(in.uvw.y));
+        let uv_dy = vec2f(dpdy(in.uvw.x), dpdy(in.uvw.y));
+        let shadow_uv_offset = uv_dx * effect.shadow_direction.x + uv_dy * effect.shadow_direction.y;
+        let sh = sample(atlas, atlas_sampler, vec3f(in.uvw.xy - shadow_uv_offset, in.uvw.z));
+        let shadow_dist = color_to_dist(sh.a, in.em_size);
+        let sh_cov = dist_smooth_to_cov(-shadow_dist - expand_out_dist, effect.shadow_size, effect.shadow_spread);
+        let sa = sh_cov * effect.shadow_color.a;
+        shadow_out = vec4f(effect.shadow_color.rgb * sa, sa);
+    }
+//#endif
+
+    let final_out = blend_premult(shadow_out, out);
+    return vec4f(final_out.rgb / max(final_out.a, 0.001), final_out.a);
 }

@@ -1,0 +1,284 @@
+use std::collections::HashSet;
+
+use super::cache::Cache;
+use super::size::{AtlasSize, grow_size};
+use crate::Rect;
+
+/// Dynamic texture atlas that contains computed glyph bitmaps or distance fields.
+///
+/// Each glyph is stored either a distance field, or rasterized bitmap in the atlas.
+pub struct TextureAtlas {
+    pub(super) bind_group: wgpu::BindGroup,
+
+    pub(super) texture: wgpu::Texture,
+    pub(super) sampler: wgpu::Sampler,
+    pub(super) allocators: Vec<etagere::BucketedAtlasAllocator>,
+    pub(super) cache: Cache<GlyphCacheKey, GlyphCacheValue>,
+    pub(super) empty_glyphs: HashSet<(fontdb::ID, skrifa::GlyphId)>,
+
+    pub(super) current_size: wgpu::Extent3d,
+    pub(super) max_size: wgpu::Extent3d,
+    pub(super) ppem: f32,
+    pub(super) padding_x: usize,
+    pub(super) padding_y: usize,
+    pub(super) allow_grow: bool,
+    pub(super) retain_glyphs_frame_duration: u64,
+}
+
+/// Identifier of a cached glyph.
+///
+/// The font size field is [`None`] if the glyph is stored as a distance field (since it applies to
+/// any font size), and [`Some`] if the glyph is stored as a rasterized bitmap (since it only
+/// applies to one specific font size).
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
+pub(super) struct GlyphCacheKey {
+    pub(super) font: fontdb::ID,
+    pub(super) font_size_bytes: Option<[u8; 4]>,
+    pub(super) id: skrifa::GlyphId,
+}
+
+/// Information about cached glyph.
+///
+/// Contains necessary information to render the glyph, and link to the allocated region in the
+/// atlas managed by etagere.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct GlyphCacheValue {
+    /// Region in the atlas where the glyph was written to.
+    pub(super) region: super::AtlasRegion,
+    /// Size of 1em of the glyph's font. Used for reversing the msdf to coverage during rendering.
+    pub(super) em_size: f32,
+    /// Bounding box in em units, relative to the pen origin / baseline
+    /// (min x = pen origin, Y: positive is above baseline).
+    pub(super) bounds_em: Rect,
+    /// etagere's allocation id.
+    pub(super) alloc_id: etagere::AllocId,
+}
+
+/// Descriptor for how to initialize a [`TextureAtlas`].
+#[non_exhaustive]
+pub struct TextureAtlasDescriptor {
+    /// Initial size of the atlas. Will be clamped to maximum allowed texture size by the device.
+    pub initial_size: AtlasSize,
+    /// Maximum size the atlas can grow to. Will be clamped to maximum texture size allowed by the device.
+    /// If set to None then the maximum size allowed by the device will be used.
+    pub max_size: Option<AtlasSize>,
+    /// Whether to allow growing the atlas size dynamically during runtime.
+    pub allow_grow: bool,
+    /// The minimum number of frame to retain an unused glyph before it's removed from atlas.
+    /// Glyphs are only removed when the atlas runs out of space, this configuration guarantees
+    /// all glyphs are alive for some duration.
+    pub retain_glyphs_frame_duration: u64,
+}
+
+impl Default for TextureAtlasDescriptor {
+    fn default() -> Self {
+        Self {
+            initial_size: AtlasSize::MaxSize { layer_count: 1 },
+            max_size: None,
+            allow_grow: true,
+            retain_glyphs_frame_duration: 0,
+        }
+    }
+}
+
+impl TextureAtlas {
+    pub fn new(device: &wgpu::Device, descriptor: TextureAtlasDescriptor) -> Self {
+        let max_size = device.limits().max_texture_dimension_2d;
+        let max_layer_count = device.limits().max_texture_array_layers;
+        let size = match descriptor.initial_size {
+            AtlasSize::SingleLayer { width, height } => wgpu::Extent3d {
+                width: width.clamp(super::MIN_TEXTURE_SIZE, max_size),
+                height: height.clamp(super::MIN_TEXTURE_SIZE, max_size),
+                depth_or_array_layers: 1,
+            },
+            AtlasSize::MaxSize { layer_count } => wgpu::Extent3d {
+                width: max_size,
+                height: max_size,
+                depth_or_array_layers: layer_count.clamp(1, max_layer_count),
+            },
+        };
+        let allocators = (0..size.depth_or_array_layers)
+            .map(|_| {
+                etagere::BucketedAtlasAllocator::new(etagere::size2(
+                    size.width as i32,
+                    size.height as i32,
+                ))
+            })
+            .collect();
+
+        let mut usage = wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING;
+        if descriptor.allow_grow {
+            usage |= wgpu::TextureUsages::COPY_SRC;
+        }
+        let (texture, sampler) = create_texture(device, size, usage);
+        let bind_group = Self::create_bind_group(device, &texture, &sampler);
+
+        let max_size = descriptor
+            .max_size
+            .map(|s| match s {
+                AtlasSize::SingleLayer { width, height } => wgpu::Extent3d {
+                    width: width.clamp(super::MIN_TEXTURE_SIZE, max_size),
+                    height: height.clamp(super::MIN_TEXTURE_SIZE, max_size),
+                    depth_or_array_layers: 1,
+                },
+                AtlasSize::MaxSize { layer_count } => wgpu::Extent3d {
+                    width: max_size,
+                    height: max_size,
+                    depth_or_array_layers: layer_count.clamp(1, max_layer_count),
+                },
+            })
+            .unwrap_or(wgpu::Extent3d {
+                width: max_size,
+                height: max_size,
+                depth_or_array_layers: max_layer_count,
+            });
+
+        Self {
+            texture,
+            sampler,
+            allocators,
+            empty_glyphs: Default::default(),
+            cache: Cache::new(),
+            current_size: size,
+            max_size,
+            ppem: super::DEFAULT_PPEM,
+            padding_x: super::DEFAULT_PADDING,
+            padding_y: super::DEFAULT_PADDING,
+            allow_grow: descriptor.allow_grow,
+            retain_glyphs_frame_duration: descriptor.retain_glyphs_frame_duration,
+            bind_group,
+        }
+    }
+
+    /// Returns the bind group layout that all atlas bind groups must conform to.
+    ///
+    /// This layout is the same regardless of atlas size and can therefore be
+    /// created once and shared across rendering pipelines.
+    pub fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("klyff atlas bind group layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        })
+    }
+
+    fn create_bind_group(
+        device: &wgpu::Device,
+        texture: &wgpu::Texture,
+        sampler: &wgpu::Sampler,
+    ) -> wgpu::BindGroup {
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("klyff atlas texture view"),
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("klyff atlas bind group"),
+            layout: &Self::bind_group_layout(device),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        })
+    }
+
+    pub(super) fn grow_size(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) {
+        let usage = self.texture.usage();
+        let old_size = self.current_size;
+        self.current_size = grow_size(self.current_size, self.max_size);
+        log::trace!(
+            "Growing texture size from {old_size:?} to {:?}",
+            self.current_size
+        );
+        let (new_texture, new_sampler) = create_texture(device, self.current_size, usage);
+        let new_bind_group = Self::create_bind_group(device, &new_texture, &new_sampler);
+
+        encoder.copy_texture_to_texture(
+            self.texture.as_image_copy(),
+            new_texture.as_image_copy(),
+            self.texture.size(),
+        );
+
+        self.texture = new_texture;
+        self.sampler = new_sampler;
+        self.bind_group = new_bind_group;
+        for allocator in self.allocators.iter_mut() {
+            allocator.grow(etagere::size2(
+                self.current_size.width as i32,
+                self.current_size.height as i32,
+            ));
+        }
+    }
+
+    /// Returns the atlas pixels-per-em used when generating distance fields.
+    ///
+    /// Divide `region.padding_x` by this value to get the maximum outer effect
+    /// radius in em units for glyphs stored in this atlas.
+    pub fn ppem(&self) -> f32 {
+        self.ppem
+    }
+
+    /// Gets the current atlas size.
+    pub fn atlas_size(&self) -> (u32, u32, u32) {
+        (
+            self.texture.width(),
+            self.texture.height(),
+            self.texture.depth_or_array_layers(),
+        )
+    }
+
+    /// Gets the bind group containing atlas texture and sample for rendering.
+    pub fn bind_group(&self) -> &wgpu::BindGroup {
+        &self.bind_group
+    }
+}
+
+fn create_texture(
+    device: &wgpu::Device,
+    size: wgpu::Extent3d,
+    usage: wgpu::TextureUsages,
+) -> (wgpu::Texture, wgpu::Sampler) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Klyff atlas"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage,
+        view_formats: &[wgpu::TextureFormat::Rgba8Unorm],
+    });
+
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("Klyff atlas sampler"),
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        address_mode_w: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
+    (texture, sampler)
+}

@@ -17,7 +17,7 @@ pub struct Glow {
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Shadow {
     pub color: Color,
-    pub dir: glam::Vec2,
+    pub direction: glam::Vec2,
     pub spread: f32,
     pub size: f32,
 }

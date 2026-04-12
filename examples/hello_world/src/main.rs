@@ -73,7 +73,8 @@ struct State {
     queue: wgpu::Queue,
     surface: wgpu::Surface<'static>,
     surface_config: wgpu::SurfaceConfiguration,
-    text_resources: klyff::TextResources,
+
+    text_renderer: klyff::TextRenderer,
     font_system: klyff::cosmic_text::FontSystem,
     text: klyff::Text,
 }
@@ -123,7 +124,7 @@ impl State {
         };
         surface.configure(&device, &surface_config);
 
-        let text_resources = klyff::TextResources::new(
+        let text_renderer = klyff::TextRenderer::new(
             &device,
             surface_format,
             klyff::TextureAtlasDescriptor::default(),
@@ -139,7 +140,7 @@ impl State {
             queue,
             surface,
             surface_config,
-            text_resources,
+            text_renderer,
             font_system,
             text,
         }
@@ -164,7 +165,7 @@ impl State {
                 label: Some("render encoder"),
             });
 
-        self.text_resources.prepare(
+        self.text_renderer.prepare(
             &self.device,
             &self.queue,
             &mut encoder,
@@ -195,7 +196,7 @@ impl State {
                 timestamp_writes: None,
             });
 
-            self.text_resources.render(&mut pass);
+            self.text_renderer.render(&mut pass);
         }
 
         self.queue.submit(std::iter::once(encoder.finish()));
@@ -229,20 +230,11 @@ fn build_text(
 
     klyff::Text {
         text_buffer: buffer,
-        region: klyff::Rect {
-            min: glam::vec2(40.0, 40.0),
-            max: glam::vec2(width - 40.0, height - 40.0),
-        },
+        region: klyff::Rect::from_xywh(40.0, 40.0, width - 80.0, height - 80.0),
         scale: 1.0,
-        style: klyff::TextStyle {
-            color: klyff::Color(glam::Vec4::ONE),
-            gradient: klyff::Gradient::default(),
-            stroke_out: klyff::Outline::default(),
-            stroke_in: klyff::Outline::default(),
-            glow_out: klyff::Glow::default(),
-            glow_in: klyff::Glow::default(),
-            shadow: klyff::Shadow::default(),
-        },
+        style: klyff::TextStyle::default(),
         per_glyph_effect: None,
+        atlas_padding: None,
+        gradient_region: None,
     }
 }
