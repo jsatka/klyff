@@ -108,7 +108,7 @@ fn render_frame(
                     store: wgpu::StoreOp::Store,
                 },
             })],
-            depth_stencil_attachment: None,
+            depth_stencil_attachment: renderer.stencil_attachment(),
             occlusion_query_set: None,
             timestamp_writes: None,
         });
@@ -116,7 +116,10 @@ fn render_frame(
     }
 
     queue.submit(std::iter::once(encoder.finish()));
-    let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+    let _ = device.poll(wgpu::PollType::Wait {
+        submission_index: None,
+        timeout: None,
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -208,3 +211,39 @@ render_test!(render_glow_out, Features::GLOW_OUT);
 render_test!(render_glow_in, Features::GLOW_IN);
 render_test!(render_shadow, Features::SHADOW);
 render_test!(render_all, Features::all());
+
+// ---------------------------------------------------------------------------
+// Stencil render tests (multi-pass)
+// ---------------------------------------------------------------------------
+
+macro_rules! stencil_render_test {
+    ($name:ident, $features:expr) => {
+        #[test]
+        fn $name() {
+            let Some((device, queue)) = pollster::block_on(request_device()) else {
+                return;
+            };
+            let features = $features;
+            let mut font_system = make_font_system();
+            let text = make_text(&mut font_system, style_for(features));
+            let mut renderer = TextRenderer::with_stencil_and_features(
+                features,
+                &device,
+                SURFACE_FORMAT,
+                TextureAtlasDescriptor::default(),
+            );
+            render_frame(&device, &queue, &mut renderer, &mut font_system, &text);
+        }
+    };
+}
+
+stencil_render_test!(
+    render_stroke_out_stencil,
+    Features::STROKE_OUT | Features::COLOR
+);
+stencil_render_test!(
+    render_glow_out_stencil,
+    Features::GLOW_OUT | Features::COLOR
+);
+stencil_render_test!(render_shadow_stencil, Features::SHADOW | Features::COLOR);
+stencil_render_test!(render_all_stencil, Features::all());

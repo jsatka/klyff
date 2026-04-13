@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use klyff::Features;
 use pollster::FutureExt as _;
 use winit::{
     application::ApplicationHandler,
@@ -116,14 +117,15 @@ impl State {
             format: surface_format,
             width: size.width.max(1),
             height: size.height.max(1),
-            present_mode: wgpu::PresentMode::AutoVsync,
+            present_mode: wgpu::PresentMode::AutoNoVsync,
             alpha_mode: surface_caps.alpha_modes[0],
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
         };
         surface.configure(&device, &surface_config);
 
-        let text_resources = klyff::TextRenderer::with_all_features(
+        let text_resources = klyff::TextRenderer::with_stencil_and_features(
+            Features::all(),
             &device,
             surface_format,
             klyff::TextureAtlasDescriptor::default(),
@@ -189,7 +191,7 @@ impl State {
                         store: wgpu::StoreOp::Store,
                     },
                 })],
-                depth_stencil_attachment: None,
+                depth_stencil_attachment: self.text_resources.stencil_attachment(),
                 occlusion_query_set: None,
                 timestamp_writes: None,
             });

@@ -3,7 +3,11 @@ use wgpu::util::DeviceExt as _;
 use crate::{
     atlas::{self, CachedGlyph, FontData, GlyphKey, TextureAtlasDescriptor},
     features::{Features, TextStyleKey, to_style_key, write_style_to_buf},
-    pipelines::{MsdfPipelineInput, RasterizedPipelineInput, msdf_pipeline, rasterized_pipeline},
+    pipelines::{
+        MsdfPipelineInput, RasterizedPipelineInput, msdf_fill_pipeline,
+        msdf_outer_effects_pipeline, msdf_pipeline, msdf_stencil_setup_pipeline,
+        msdf_stroke_out_pipeline, rasterized_pipeline,
+    },
     types::{
         Glyph, Rect, Text, TextStyle, VertexData, VertexDataRasterized, VertexDataWithStorage,
         VertexDataWithStorageAndGradient,
@@ -17,7 +21,7 @@ pub struct TextRenderer {
     uniform_buf: wgpu::Buffer,
     uniform_bind_group: wgpu::BindGroup,
 
-    /// Pipeline for MSDF (vector) glyphs.
+    /// Pipeline for MSDF (vector) glyphs — single-pass (default).
     pipeline: wgpu::RenderPipeline,
     vertex_buf: Vec<u8>,
     index_buf: Vec<u16>,
@@ -41,6 +45,23 @@ pub struct TextRenderer {
 
     enabled_features: Features,
     msdf_generator: klyff_msdf::MsdfGenerator,
+
+    // ---- Multi-pass stencil rendering (opt-in via `with_stencil_effects`) ----
+    use_stencil: bool,
+    /// Pass 1: marks glyph-interior pixels in the stencil buffer.
+    stencil_setup_pipeline: Option<wgpu::RenderPipeline>,
+    /// Pass 2: fill + inner stroke + inner glow.
+    fill_pipeline: Option<wgpu::RenderPipeline>,
+    /// Pass 3: outer stroke (only when `STROKE_OUT` is enabled).
+    stroke_out_pipeline: Option<wgpu::RenderPipeline>,
+    /// Pass 4: outer glow + shadow (only when `GLOW_OUT` or `SHADOW` is enabled).
+    outer_effects_pipeline: Option<wgpu::RenderPipeline>,
+    /// Stencil texture, reallocated when the surface size changes.
+    stencil_texture: Option<wgpu::Texture>,
+    /// Cached view into `stencil_texture`, stored here to satisfy lifetime requirements
+    /// in `stencil_attachment()` without creating a temporary.
+    stencil_texture_view: Option<wgpu::TextureView>,
+    stencil_texture_size: (u32, u32),
 }
 
 struct EffectStorageBuffer {
@@ -66,14 +87,6 @@ impl TextRenderer {
         Self::with_features(Features::COLOR, device, surface_format, atlas_descriptor)
     }
 
-    pub fn with_all_features(
-        device: &wgpu::Device,
-        surface_format: wgpu::TextureFormat,
-        atlas_descriptor: TextureAtlasDescriptor,
-    ) -> Self {
-        Self::with_features(Features::all(), device, surface_format, atlas_descriptor)
-    }
-
     pub fn with_features(
         features: Features,
         device: &wgpu::Device,
@@ -88,6 +101,51 @@ impl TextRenderer {
             surface_format,
             atlas_descriptor,
         )
+    }
+
+    /// Creates a renderer that uses multi-pass stencil rendering to prevent outer effects
+    /// (stroke_out, glow_out, shadow) from bleeding over adjacent glyph bodies.
+    ///
+    /// The caller must pass `renderer.stencil_attachment()` as the `depth_stencil_attachment`
+    /// in the `RenderPassDescriptor` each frame. See [`TextRenderer::stencil_attachment`].
+    pub fn with_stencil_and_features(
+        features: Features,
+        device: &wgpu::Device,
+        surface_format: wgpu::TextureFormat,
+        atlas_descriptor: TextureAtlasDescriptor,
+    ) -> Self {
+        let mut renderer = Self::with_features(features, device, surface_format, atlas_descriptor);
+        renderer.use_stencil = true;
+
+        let (stencil_setup, fill, stroke_out, outer_effects) = {
+            let atlas_layout = crate::TextureAtlas::bind_group_layout(device);
+            let storage_layout = renderer.storage_bind_group_layout.as_ref();
+            let inp = |label: &'static str| {
+                let _ = label;
+                MsdfPipelineInput {
+                    atlas_bind_group_layout: &atlas_layout,
+                    storage_buffer_layout: storage_layout,
+                    surface_format,
+                }
+            };
+
+            let stencil_setup = msdf_stencil_setup_pipeline(device, inp("setup"), features);
+            let fill = msdf_fill_pipeline(device, inp("fill"), features);
+            let stroke_out = features
+                .intersects(Features::STROKE_OUT)
+                .then(|| msdf_stroke_out_pipeline(device, inp("stroke_out"), features));
+            let outer_effects = features
+                .intersects(Features::GLOW_OUT | Features::SHADOW)
+                .then(|| msdf_outer_effects_pipeline(device, inp("outer"), features));
+
+            (stencil_setup, fill, stroke_out, outer_effects)
+        };
+
+        renderer.stencil_setup_pipeline = Some(stencil_setup);
+        renderer.fill_pipeline = Some(fill);
+        renderer.stroke_out_pipeline = stroke_out;
+        renderer.outer_effects_pipeline = outer_effects;
+        renderer
     }
 
     pub fn with_custom_pipeline(
@@ -221,7 +279,35 @@ impl TextRenderer {
             storage_bind_group: None,
             enabled_features: features,
             msdf_generator: klyff_msdf::MsdfGenerator::new(),
+            use_stencil: false,
+            stencil_setup_pipeline: None,
+            fill_pipeline: None,
+            stroke_out_pipeline: None,
+            outer_effects_pipeline: None,
+            stencil_texture: None,
+            stencil_texture_view: None,
+            stencil_texture_size: (0, 0),
         }
+    }
+
+    /// Returns a depth-stencil attachment descriptor suitable for use in a `RenderPassDescriptor`.
+    ///
+    /// Returns `None` when the renderer was not created with [`TextRenderer::with_stencil_effects`].
+    /// When `Some`, the attachment clears the stencil buffer to 0 at the start of each pass and
+    /// discards the result afterwards (no stencil data is preserved between frames).
+    ///
+    /// Pass the return value directly to `RenderPassDescriptor::depth_stencil_attachment`.
+    pub fn stencil_attachment(&self) -> Option<wgpu::RenderPassDepthStencilAttachment<'_>> {
+        self.stencil_texture_view
+            .as_ref()
+            .map(|view| wgpu::RenderPassDepthStencilAttachment {
+                view,
+                depth_ops: None,
+                stencil_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0),
+                    store: wgpu::StoreOp::Discard,
+                }),
+            })
     }
 
     pub fn prepare<'a>(
@@ -243,6 +329,31 @@ impl TextRenderer {
             storage_buf.index_lookup.clear();
         }
         let (surface_width, surface_height) = surface_size;
+
+        // Reallocate the stencil texture when the surface size changes.
+        if self.use_stencil {
+            let needs_new = self.stencil_texture.is_none()
+                || self.stencil_texture_size != (surface_width, surface_height);
+            if needs_new {
+                let tex = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("klyff stencil texture"),
+                    size: wgpu::Extent3d {
+                        width: surface_width,
+                        height: surface_height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Stencil8,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                });
+                self.stencil_texture_view = Some(tex.create_view(&Default::default()));
+                self.stencil_texture = Some(tex);
+                self.stencil_texture_size = (surface_width, surface_height);
+            }
+        }
 
         let mut storage_buf_index = 0;
         let mut vertex_buf_index = 0;
@@ -599,7 +710,44 @@ impl TextRenderer {
     }
 
     pub fn render(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if self.msdf_index_count > 0 {
+        if self.use_stencil && self.msdf_index_count > 0 {
+            if let (Some(stencil_setup), Some(fill)) =
+                (&self.stencil_setup_pipeline, &self.fill_pipeline)
+            {
+                // Bind groups and vertex/index buffers are set once and shared across all sub-passes.
+                pass.set_bind_group(0, self.atlas.bind_group(), &[]);
+                pass.set_bind_group(1, &self.uniform_bind_group, &[]);
+                if let Some(storage_bg) = &self.storage_bind_group {
+                    pass.set_bind_group(2, storage_bg, &[]);
+                }
+                pass.set_vertex_buffer(0, self.gpu_vertex_buf.slice(..));
+                pass.set_index_buffer(self.gpu_index_buf.slice(..), wgpu::IndexFormat::Uint16);
+
+                // Sub-pass 1: stamp stencil=1 for every glyph-interior pixel.
+                pass.set_pipeline(stencil_setup);
+                pass.set_stencil_reference(1);
+                pass.draw_indexed(0..self.msdf_index_count, 0, 0..1);
+
+                // Sub-pass 2: fill + inner effects (stencil Always/Keep — draws everywhere).
+                pass.set_pipeline(fill);
+                pass.set_stencil_reference(0);
+                pass.draw_indexed(0..self.msdf_index_count, 0, 0..1);
+
+                // Sub-pass 3: outer stroke (stencil Equal(0)/IncrementClamp — skips glyph bodies).
+                if let Some(stroke_out) = &self.stroke_out_pipeline {
+                    pass.set_pipeline(stroke_out);
+                    pass.set_stencil_reference(0);
+                    pass.draw_indexed(0..self.msdf_index_count, 0, 0..1);
+                }
+
+                // Sub-pass 4: outer glow + shadow (stencil Equal(0)/Keep — skips glyph bodies and stroke).
+                if let Some(outer) = &self.outer_effects_pipeline {
+                    pass.set_pipeline(outer);
+                    pass.set_stencil_reference(0);
+                    pass.draw_indexed(0..self.msdf_index_count, 0, 0..1);
+                }
+            }
+        } else if self.msdf_index_count > 0 {
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, self.atlas.bind_group(), &[]);
             pass.set_bind_group(1, &self.uniform_bind_group, &[]);

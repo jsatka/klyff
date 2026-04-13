@@ -169,10 +169,131 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
     let true_sdf = s.a;
     let true_dist = color_to_dist(true_sdf, in.em_size);
 
+    // ---- Stencil-setup pass: mark glyph interior, discard exterior ----
+//#ifdef STENCIL_PASS
+    if true_sdf < 0.5 { discard; }
+    return vec4f(0.0);
+//#endif
+
 //#ifdef ANY
     let effect = effects[in.effect_index];
 //#endif
 
+    // ---- Fill pass: inner stroke + fill + inner glow ----
+//#ifdef FILL_PASS
+    var fill_color = vec4f(1.0);
+
+//#ifdef COLOR
+    fill_color = effect.color;
+//#endif
+//#ifdef GRADIENT
+    fill_color = gradient(effect.color, effect.gradient_color, effect.gradient_direction, in.gradient_pos);
+//#endif
+
+    var out = vec4f(0.0);
+    var composite_mask = 0.0;
+    var expand_in_dist = 0.0;
+
+//#ifdef STROKE_IN
+    {
+        let stroke_cov = (1 - dist_to_cov(true_dist - effect.stroke_in_size, in.em_size)) * coverage(msdf, in.em_size);
+        var stroke_in_col = effect.stroke_in_color;
+        expand_in_dist += effect.stroke_in_size;
+//#endif
+//#ifdef STROKE_IN_GRADIENT
+        stroke_in_col = gradient(stroke_in_col, effect.stroke_in_gradient_color, effect.stroke_in_gradient_direction, in.gradient_pos);
+//#endif
+//#ifdef STROKE_IN
+        let str_composite_mask = stroke_cov * (1.0 - composite_mask);
+        composite_mask = min(composite_mask + str_composite_mask, 1.0);
+        stroke_in_col.a = stroke_in_col.a * str_composite_mask;
+        out = blend_premult(out, stroke_in_col);
+    }
+//#endif
+
+    {
+        let fill_composite_mask = coverage(msdf, in.em_size) * (1.0 - composite_mask);
+        composite_mask = min(composite_mask + fill_composite_mask, 1.0);
+        fill_color.a = fill_color.a * fill_composite_mask;
+        out = blend_premult(out, fill_color);
+    }
+
+//#ifdef GLOW_IN
+    {
+        let glow_mask = dist_to_cov(true_dist - expand_in_dist, in.em_size);
+        let glow_cov = dist_smooth_to_cov(true_dist - expand_in_dist - effect.glow_in_size, effect.glow_in_size, effect.glow_in_spread);
+        var glow_col = effect.glow_in_color;
+        glow_col.a = glow_col.a * glow_cov * glow_mask;
+        out = blend_premult(out, glow_col);
+    }
+//#endif
+
+    let fill_final = blend_premult(vec4f(0.0), out);
+    return vec4f(fill_final.rgb / max(fill_final.a, 0.001), fill_final.a);
+//#endif
+
+    // ---- Stroke-out pass: outer stroke only ----
+    // Stencil Equal(0) prevents drawing over filled glyph bodies.
+//#ifdef STROKE_OUT_PASS
+//#ifdef STROKE_OUT
+    {
+        let stroke_cov = dist_to_cov(true_dist + effect.stroke_out_size, in.em_size);
+        var stroke_out_col = effect.stroke_out_color;
+//#endif
+//#ifdef STROKE_OUT_GRADIENT
+        stroke_out_col = gradient(stroke_out_col, effect.stroke_out_gradient_color, effect.stroke_out_gradient_direction, in.gradient_pos);
+//#endif
+//#ifdef STROKE_OUT
+        stroke_out_col.a = stroke_out_col.a * stroke_cov;
+        // This discard is necessary for stroke out step to avoid writing to stencil where the output is transparent
+        if stroke_cov < 0.5 { discard; }
+        let sop_out = blend_premult(vec4f(0.0), stroke_out_col);
+        return vec4f(sop_out.rgb / max(sop_out.a, 0.001), sop_out.a);
+    }
+//#endif
+//#endif
+
+    // ---- Outer-effects pass: glow_out + shadow ----
+    // Stencil Equal(0) prevents drawing over filled glyph bodies and stroke.
+    // If stroke_out is also enabled, seed expand_out_dist from its size (no stroke rendered here).
+//#ifdef OUTER_PASS
+    var out_op = vec4f(0.0);
+    var shadow_out_op = vec4f(0.0);
+    var expand_out_dist_op = 0.0;
+
+//#ifdef STROKE_OUT
+    expand_out_dist_op = effect.stroke_out_size;
+//#endif
+
+//#ifdef GLOW_OUT
+    {
+        let glow_mask = 1.0 - dist_to_cov(true_dist + expand_out_dist_op, in.em_size);
+        let glow_cov = 1.0 - dist_smooth_to_cov(true_dist + expand_out_dist_op + effect.glow_out_size, effect.glow_out_size, effect.glow_out_spread);
+        var glow_col = effect.glow_out_color;
+        glow_col.a = glow_col.a * glow_cov * glow_mask;
+        out_op = blend_premult(out_op, glow_col);
+    }
+//#endif
+
+//#ifdef SHADOW
+    {
+        let uv_dx = vec2f(dpdx(in.uvw.x), dpdx(in.uvw.y));
+        let uv_dy = vec2f(dpdy(in.uvw.x), dpdy(in.uvw.y));
+        let shadow_uv_offset = uv_dx * effect.shadow_direction.x + uv_dy * effect.shadow_direction.y;
+        let sh = sample(atlas, atlas_sampler, vec3f(in.uvw.xy - shadow_uv_offset, in.uvw.z));
+        let shadow_dist = color_to_dist(sh.a, in.em_size);
+        let sh_cov = dist_smooth_to_cov(-shadow_dist - expand_out_dist_op, effect.shadow_size, effect.shadow_spread);
+        let sa = sh_cov * effect.shadow_color.a;
+        shadow_out_op = vec4f(effect.shadow_color.rgb * sa, sa);
+    }
+//#endif
+
+    let op_final = blend_premult(shadow_out_op, out_op);
+    return vec4f(op_final.rgb / max(op_final.a, 0.001), op_final.a);
+//#endif
+
+    // ---- Full pass: all effects in a single draw (default / single-pass path) ----
+//#ifdef FULL_PASS
     var fill_color = vec4f(1.0);
 
 //#ifdef COLOR
@@ -266,4 +387,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 
     let final_out = blend_premult(shadow_out, out);
     return vec4f(final_out.rgb / max(final_out.a, 0.001), final_out.a);
+//#endif
+
+    // Unreachable fallback — one of the pass blocks above always returns.
+    return vec4f(0.0);
 }

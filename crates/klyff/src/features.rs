@@ -35,6 +35,11 @@ impl Features {
     pub(crate) fn needs_storage(&self) -> bool {
         !self.is_empty()
     }
+
+    /// Whether any outer-effect feature is enabled (stroke_out, glow_out, or shadow).
+    pub fn has_outer_effects(&self) -> bool {
+        self.intersects(Features::STROKE_OUT | Features::GLOW_OUT | Features::SHADOW)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -49,7 +49,41 @@ const ATTRIBUTES: [wgpu::VertexAttribute; 5] = [
     },
 ];
 
-/// Creates the MSDF vector-glyph render pipeline.
+/// Which render sub-pass a pipeline variant is compiled for.
+///
+/// Used by `preprocess()` to gate shader sections with `//#ifdef <PASS>` tokens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PassMode {
+    /// Single-pass rendering with all effects (default / backwards-compatible path).
+    Full,
+    /// Multi-pass: writes stencil=1 inside glyph bodies, no color output.
+    StencilSetup,
+    /// Multi-pass: fill + inner stroke + inner glow.
+    Fill,
+    /// Multi-pass: outer stroke only.
+    StrokeOut,
+    /// Multi-pass: outer glow + shadow.
+    OuterEffects,
+}
+
+/// Returns the vertex stride and attribute slice for the given feature set.
+fn vertex_layout_for(features: Features) -> (u64, &'static [wgpu::VertexAttribute]) {
+    if features.gradient_enabled() {
+        (
+            std::mem::size_of::<VertexDataWithStorageAndGradient>() as u64,
+            &ATTRIBUTES,
+        )
+    } else if !features.is_empty() {
+        (
+            std::mem::size_of::<VertexDataWithStorage>() as u64,
+            &ATTRIBUTES[0..4],
+        )
+    } else {
+        (std::mem::size_of::<VertexData>() as u64, &ATTRIBUTES[0..3])
+    }
+}
+
+/// Creates the MSDF vector-glyph render pipeline (single-pass, backwards-compatible).
 ///
 /// Bind group layout indices:
 /// - 0: atlas texture array + sampler (see [`crate::TextureAtlas::bind_group_layout`])
@@ -60,7 +94,7 @@ pub(crate) fn msdf_pipeline(
     input: MsdfPipelineInput<'_>,
     features: Features,
 ) -> wgpu::RenderPipeline {
-    let shader_code = preprocess(include_str!("msdf.wgsl"), features);
+    let shader_code = preprocess(include_str!("msdf.wgsl"), features, PassMode::Full);
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("wgsl MSDF shader"),
         source: wgpu::ShaderSource::Wgsl(shader_code.into()),
@@ -71,19 +105,119 @@ pub(crate) fn msdf_pipeline(
         input.atlas_bind_group_layout,
         input.storage_buffer_layout,
         shader,
-        if features.gradient_enabled() {
-            (
-                std::mem::size_of::<VertexDataWithStorageAndGradient>() as u64,
-                &ATTRIBUTES,
-            )
-        } else if !features.is_empty() {
-            (
-                std::mem::size_of::<VertexDataWithStorage>() as u64,
-                &ATTRIBUTES[0..4],
-            )
-        } else {
-            (std::mem::size_of::<VertexData>() as u64, &ATTRIBUTES[0..3])
-        },
+        vertex_layout_for(features),
+        wgpu::ColorWrites::ALL,
+        None,
+    )
+}
+
+/// Multi-pass: pass 1 — writes stencil=1 for glyph-interior fragments, no color output.
+///
+/// Caller must set stencil reference to 1 and use `LoadOp::Clear(0)` on the stencil attachment.
+pub(crate) fn msdf_stencil_setup_pipeline(
+    device: &wgpu::Device,
+    input: MsdfPipelineInput<'_>,
+    features: Features,
+) -> wgpu::RenderPipeline {
+    let shader_code = preprocess(include_str!("msdf.wgsl"), features, PassMode::StencilSetup);
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("wgsl MSDF stencil-setup shader"),
+        source: wgpu::ShaderSource::Wgsl(shader_code.into()),
+    });
+    create_pipeline(
+        device,
+        input.surface_format,
+        input.atlas_bind_group_layout,
+        input.storage_buffer_layout,
+        shader,
+        vertex_layout_for(features),
+        wgpu::ColorWrites::empty(),
+        Some(make_stencil_state(
+            wgpu::CompareFunction::Always,
+            wgpu::StencilOperation::Replace,
+        )),
+    )
+}
+
+/// Multi-pass: pass 2 — fill + inner stroke + inner glow. Stencil: Always/Keep.
+pub(crate) fn msdf_fill_pipeline(
+    device: &wgpu::Device,
+    input: MsdfPipelineInput<'_>,
+    features: Features,
+) -> wgpu::RenderPipeline {
+    let shader_code = preprocess(include_str!("msdf.wgsl"), features, PassMode::Fill);
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("wgsl MSDF fill shader"),
+        source: wgpu::ShaderSource::Wgsl(shader_code.into()),
+    });
+    create_pipeline(
+        device,
+        input.surface_format,
+        input.atlas_bind_group_layout,
+        input.storage_buffer_layout,
+        shader,
+        vertex_layout_for(features),
+        wgpu::ColorWrites::ALL,
+        Some(make_stencil_state(
+            wgpu::CompareFunction::Always,
+            wgpu::StencilOperation::Keep,
+        )),
+    )
+}
+
+/// Multi-pass: pass 3 — outer stroke only. Stencil: Equal(0)/IncrementClamp.
+///
+/// Only compiled when `STROKE_OUT` is enabled in `features`.
+pub(crate) fn msdf_stroke_out_pipeline(
+    device: &wgpu::Device,
+    input: MsdfPipelineInput<'_>,
+    features: Features,
+) -> wgpu::RenderPipeline {
+    let shader_code = preprocess(include_str!("msdf.wgsl"), features, PassMode::StrokeOut);
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("wgsl MSDF stroke-out shader"),
+        source: wgpu::ShaderSource::Wgsl(shader_code.into()),
+    });
+    create_pipeline(
+        device,
+        input.surface_format,
+        input.atlas_bind_group_layout,
+        input.storage_buffer_layout,
+        shader,
+        vertex_layout_for(features),
+        wgpu::ColorWrites::ALL,
+        Some(make_stencil_state(
+            wgpu::CompareFunction::Equal,
+            wgpu::StencilOperation::IncrementClamp,
+        )),
+    )
+}
+
+/// Multi-pass: pass 4 — outer glow + shadow. Stencil: Equal(0)/Keep.
+///
+/// Only compiled when `GLOW_OUT` or `SHADOW` is enabled in `features`.
+pub(crate) fn msdf_outer_effects_pipeline(
+    device: &wgpu::Device,
+    input: MsdfPipelineInput<'_>,
+    features: Features,
+) -> wgpu::RenderPipeline {
+    let shader_code = preprocess(include_str!("msdf.wgsl"), features, PassMode::OuterEffects);
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("wgsl MSDF outer-effects shader"),
+        source: wgpu::ShaderSource::Wgsl(shader_code.into()),
+    });
+    create_pipeline(
+        device,
+        input.surface_format,
+        input.atlas_bind_group_layout,
+        input.storage_buffer_layout,
+        shader,
+        vertex_layout_for(features),
+        wgpu::ColorWrites::ALL,
+        Some(make_stencil_state(
+            wgpu::CompareFunction::Equal,
+            wgpu::StencilOperation::Keep,
+        )),
     )
 }
 
@@ -107,7 +241,32 @@ pub(crate) fn rasterized_pipeline(
             std::mem::size_of::<VertexDataRasterized>() as u64,
             &ATTRIBUTES[0..2],
         ),
+        wgpu::ColorWrites::ALL,
+        None,
     )
+}
+
+fn make_stencil_state(
+    compare: wgpu::CompareFunction,
+    pass_op: wgpu::StencilOperation,
+) -> wgpu::DepthStencilState {
+    wgpu::DepthStencilState {
+        format: wgpu::TextureFormat::Stencil8,
+        depth_write_enabled: false,
+        depth_compare: wgpu::CompareFunction::Always,
+        stencil: wgpu::StencilState {
+            front: wgpu::StencilFaceState {
+                compare,
+                fail_op: wgpu::StencilOperation::Keep,
+                depth_fail_op: wgpu::StencilOperation::Keep,
+                pass_op,
+            },
+            back: wgpu::StencilFaceState::IGNORE,
+            read_mask: 0xFF,
+            write_mask: 0xFF,
+        },
+        bias: wgpu::DepthBiasState::default(),
+    }
 }
 
 fn create_pipeline(
@@ -117,6 +276,8 @@ fn create_pipeline(
     storage_buffer_layout: Option<&wgpu::BindGroupLayout>,
     shader: wgpu::ShaderModule,
     (vertex_stride, vertex_attributes): (u64, &[wgpu::VertexAttribute]),
+    color_write_mask: wgpu::ColorWrites,
+    depth_stencil: Option<wgpu::DepthStencilState>,
 ) -> wgpu::RenderPipeline {
     let uniform_bind_group_layout =
         device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -164,7 +325,7 @@ fn create_pipeline(
             targets: &[Some(wgpu::ColorTargetState {
                 format: surface_format,
                 blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                write_mask: wgpu::ColorWrites::ALL,
+                write_mask: color_write_mask,
             })],
             compilation_options: Default::default(),
         }),
@@ -177,22 +338,27 @@ fn create_pipeline(
             polygon_mode: wgpu::PolygonMode::Fill,
             conservative: false,
         },
-        depth_stencil: None,
+        depth_stencil,
         multisample: wgpu::MultisampleState::default(),
         multiview: None,
         cache: None,
     })
 }
 
-pub fn preprocess(source: &str, features: Features) -> String {
+/// Preprocesses `source` by stripping `//#ifdef` … `//#endif` blocks whose
+/// condition evaluates to false for the given `features` and `pass`.
+///
+/// Uses a depth counter to correctly handle nested gates.
+pub fn preprocess(source: &str, features: Features, pass: PassMode) -> String {
     let mut output = String::with_capacity(source.len());
-    let mut skip = false;
+    let mut skip_depth: u32 = 0;
 
     for line in source.lines() {
         let trimmed = line.trim();
 
         if let Some(rest) = trimmed.strip_prefix("//#ifdef ") {
-            skip = match rest.trim() {
+            let cond_false = match rest.trim() {
+                // Feature gates
                 "ANY" => features.is_empty(),
                 "COLOR" => !features.intersects(Features::COLOR | Features::GRADIENT),
                 "GRADIENT" => !features.contains(Features::GRADIENT),
@@ -208,11 +374,22 @@ pub fn preprocess(source: &str, features: Features) -> String {
                 "GLOW_OUT" => !features.contains(Features::GLOW_OUT),
                 "GLOW_IN" => !features.contains(Features::GLOW_IN),
                 "SHADOW" => !features.contains(Features::SHADOW),
+                // Pass-mode gates — block is included only in the matching pass
+                "STENCIL_PASS" => pass != PassMode::StencilSetup,
+                "FILL_PASS" => pass != PassMode::Fill,
+                "STROKE_OUT_PASS" => pass != PassMode::StrokeOut,
+                "OUTER_PASS" => pass != PassMode::OuterEffects,
+                "FULL_PASS" => pass != PassMode::Full,
                 unknown => panic!("Unknown feature gate in wgsl code {unknown}"),
             };
+            if skip_depth > 0 || cond_false {
+                skip_depth += 1;
+            }
         } else if trimmed == "//#endif" {
-            skip = false;
-        } else if !skip {
+            if skip_depth > 0 {
+                skip_depth -= 1;
+            }
+        } else if skip_depth == 0 {
             output.push_str(line);
             output.push('\n');
         }
@@ -274,6 +451,26 @@ mod tests {
         );
     }
 
+    fn compile_stencil_pipelines(device: &wgpu::Device, features: Features) {
+        let atlas_layout = TextureAtlas::bind_group_layout(device);
+        let storage_layout = features
+            .needs_storage()
+            .then(|| storage_bind_group_layout(device));
+        let inp = || MsdfPipelineInput {
+            atlas_bind_group_layout: &atlas_layout,
+            storage_buffer_layout: storage_layout.as_ref(),
+            surface_format: wgpu::TextureFormat::Bgra8UnormSrgb,
+        };
+        msdf_stencil_setup_pipeline(device, inp(), features);
+        msdf_fill_pipeline(device, inp(), features);
+        if features.intersects(Features::STROKE_OUT) {
+            msdf_stroke_out_pipeline(device, inp(), features);
+        }
+        if features.intersects(Features::GLOW_OUT | Features::SHADOW) {
+            msdf_outer_effects_pipeline(device, inp(), features);
+        }
+    }
+
     macro_rules! msdf_test {
         ($name:ident, $features:expr) => {
             #[test]
@@ -282,6 +479,18 @@ mod tests {
                     return;
                 };
                 compile_msdf(&device, $features);
+            }
+        };
+    }
+
+    macro_rules! stencil_test {
+        ($name:ident, $features:expr) => {
+            #[test]
+            fn $name() {
+                let Some((device, _)) = pollster::block_on(request_device()) else {
+                    return;
+                };
+                compile_stencil_pipelines(&device, $features);
             }
         };
     }
@@ -297,6 +506,11 @@ mod tests {
     msdf_test!(msdf_glow_in, Features::GLOW_IN);
     msdf_test!(msdf_shadow, Features::SHADOW);
     msdf_test!(msdf_all, Features::all());
+
+    stencil_test!(stencil_stroke_out, Features::STROKE_OUT | Features::COLOR);
+    stencil_test!(stencil_glow_out, Features::GLOW_OUT | Features::COLOR);
+    stencil_test!(stencil_shadow, Features::SHADOW | Features::COLOR);
+    stencil_test!(stencil_all, Features::all());
 
     #[test]
     fn rasterized_pipeline_compiles() {
