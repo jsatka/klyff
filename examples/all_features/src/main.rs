@@ -77,6 +77,7 @@ struct State {
     text_resources: klyff::TextRenderer,
     font_system: klyff::cosmic_text::FontSystem,
     text: klyff::Text,
+    stencil_view: wgpu::TextureView,
 }
 
 impl State {
@@ -134,6 +135,8 @@ impl State {
         let mut font_system = klyff::cosmic_text::FontSystem::new();
         let text = build_text(&mut font_system, size.width as f32, size.height as f32);
 
+        let stencil_view = make_stencil_view(&device, surface_config.width, surface_config.height);
+
         Self {
             window,
             device,
@@ -143,6 +146,7 @@ impl State {
             text_resources,
             font_system,
             text,
+            stencil_view,
         }
     }
 
@@ -151,6 +155,8 @@ impl State {
         self.surface_config.height = size.height.max(1);
         self.surface.configure(&self.device, &self.surface_config);
         self.text = build_text(&mut self.font_system, size.width as f32, size.height as f32);
+        self.stencil_view =
+            make_stencil_view(&self.device, self.surface_config.width, self.surface_config.height);
     }
 
     fn render(&mut self) -> Result<(), wgpu::SurfaceError> {
@@ -191,7 +197,9 @@ impl State {
                         store: wgpu::StoreOp::Store,
                     },
                 })],
-                depth_stencil_attachment: self.text_resources.stencil_attachment(),
+                depth_stencil_attachment: Some(klyff::TextRenderer::stencil_attachment(
+                    &self.stencil_view,
+                )),
                 occlusion_query_set: None,
                 timestamp_writes: None,
             });
@@ -203,6 +211,24 @@ impl State {
         output.present();
         Ok(())
     }
+}
+
+fn make_stencil_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("klyff stencil texture"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Stencil8,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    tex.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
 // ---------------------------------------------------------------------------

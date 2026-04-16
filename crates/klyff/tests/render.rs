@@ -68,6 +68,7 @@ fn render_frame(
     renderer: &mut TextRenderer,
     font_system: &mut klyff::cosmic_text::FontSystem,
     text: &Text,
+    use_stencil: bool,
 ) {
     let target = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("render target"),
@@ -84,6 +85,24 @@ fn render_frame(
         view_formats: &[],
     });
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+
+    let stencil_view = use_stencil.then(|| {
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("klyff stencil texture"),
+            size: wgpu::Extent3d {
+                width: WIDTH,
+                height: HEIGHT,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Stencil8,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        tex.create_view(&wgpu::TextureViewDescriptor::default())
+    });
 
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
 
@@ -108,7 +127,9 @@ fn render_frame(
                     store: wgpu::StoreOp::Store,
                 },
             })],
-            depth_stencil_attachment: renderer.stencil_attachment(),
+            depth_stencil_attachment: stencil_view
+                .as_ref()
+                .map(TextRenderer::stencil_attachment),
             occlusion_query_set: None,
             timestamp_writes: None,
         });
@@ -189,7 +210,7 @@ macro_rules! render_test {
                 SURFACE_FORMAT,
                 TextureAtlasDescriptor::default(),
             );
-            render_frame(&device, &queue, &mut renderer, &mut font_system, &text);
+            render_frame(&device, &queue, &mut renderer, &mut font_system, &text, false);
         }
     };
 }
@@ -232,7 +253,7 @@ macro_rules! stencil_render_test {
                 SURFACE_FORMAT,
                 TextureAtlasDescriptor::default(),
             );
-            render_frame(&device, &queue, &mut renderer, &mut font_system, &text);
+            render_frame(&device, &queue, &mut renderer, &mut font_system, &text, true);
         }
     };
 }
