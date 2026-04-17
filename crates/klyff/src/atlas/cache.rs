@@ -19,8 +19,6 @@ pub(super) struct Cache<K, V> {
     free: Vec<usize>,
 }
 
-// Note: Claude generated this implementation.
-
 impl<K: std::hash::Hash + Eq + Clone, V: Clone> Cache<K, V> {
     pub fn new() -> Self {
         Self {

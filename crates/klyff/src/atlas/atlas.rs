@@ -83,20 +83,13 @@ impl Default for TextureAtlasDescriptor {
 
 impl TextureAtlas {
     pub fn new(device: &wgpu::Device, descriptor: TextureAtlasDescriptor) -> Self {
-        let max_size = device.limits().max_texture_dimension_2d;
-        let max_layer_count = device.limits().max_texture_array_layers;
-        let size = match descriptor.initial_size {
-            AtlasSize::SingleLayer { width, height } => wgpu::Extent3d {
-                width: width.clamp(super::MIN_TEXTURE_SIZE, max_size),
-                height: height.clamp(super::MIN_TEXTURE_SIZE, max_size),
-                depth_or_array_layers: 1,
-            },
-            AtlasSize::MaxSize { layer_count } => wgpu::Extent3d {
-                width: max_size,
-                height: max_size,
-                depth_or_array_layers: layer_count.clamp(1, max_layer_count),
-            },
-        };
+        let device_max_size = device.limits().max_texture_dimension_2d;
+        let device_max_layers = device.limits().max_texture_array_layers;
+        let size = atlas_size_to_extent(
+            descriptor.initial_size,
+            device_max_size,
+            device_max_layers,
+        );
         let allocators = (0..size.depth_or_array_layers)
             .map(|_| {
                 etagere::BucketedAtlasAllocator::new(etagere::size2(
@@ -115,22 +108,11 @@ impl TextureAtlas {
 
         let max_size = descriptor
             .max_size
-            .map(|s| match s {
-                AtlasSize::SingleLayer { width, height } => wgpu::Extent3d {
-                    width: width.clamp(super::MIN_TEXTURE_SIZE, max_size),
-                    height: height.clamp(super::MIN_TEXTURE_SIZE, max_size),
-                    depth_or_array_layers: 1,
-                },
-                AtlasSize::MaxSize { layer_count } => wgpu::Extent3d {
-                    width: max_size,
-                    height: max_size,
-                    depth_or_array_layers: layer_count.clamp(1, max_layer_count),
-                },
-            })
+            .map(|s| atlas_size_to_extent(s, device_max_size, device_max_layers))
             .unwrap_or(wgpu::Extent3d {
-                width: max_size,
-                height: max_size,
-                depth_or_array_layers: max_layer_count,
+                width: device_max_size,
+                height: device_max_size,
+                depth_or_array_layers: device_max_layers,
             });
 
         Self {
@@ -252,6 +234,25 @@ impl TextureAtlas {
     /// Gets the bind group containing atlas texture and sample for rendering.
     pub fn bind_group(&self) -> &wgpu::BindGroup {
         &self.bind_group
+    }
+}
+
+fn atlas_size_to_extent(
+    size: AtlasSize,
+    device_max_size: u32,
+    device_max_layers: u32,
+) -> wgpu::Extent3d {
+    match size {
+        AtlasSize::SingleLayer { width, height } => wgpu::Extent3d {
+            width: width.clamp(super::MIN_TEXTURE_SIZE, device_max_size),
+            height: height.clamp(super::MIN_TEXTURE_SIZE, device_max_size),
+            depth_or_array_layers: 1,
+        },
+        AtlasSize::MaxSize { layer_count } => wgpu::Extent3d {
+            width: device_max_size,
+            height: device_max_size,
+            depth_or_array_layers: layer_count.clamp(1, device_max_layers),
+        },
     }
 }
 
