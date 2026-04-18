@@ -402,7 +402,7 @@ fn fs_full(in: VertexOutput) -> @location(0) vec4f {
     let msdf = median(s.r, s.g, s.b);
     let true_sdf = s.a;
     let true_dist = color_to_dist(true_sdf, in.em_size);
-    let out = vec4f(1.0, 1.0, 1.0, coverage(msdf, in.em_size));
+    var out = vec4f(1.0, 1.0, 1.0, coverage(msdf, in.em_size));
 
 //#ifdef ANY
     let effect = effects[in.effect_index];
