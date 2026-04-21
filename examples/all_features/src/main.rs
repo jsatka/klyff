@@ -155,8 +155,11 @@ impl State {
         self.surface_config.height = size.height.max(1);
         self.surface.configure(&self.device, &self.surface_config);
         self.text = build_text(&mut self.font_system, size.width as f32, size.height as f32);
-        self.stencil_view =
-            make_stencil_view(&self.device, self.surface_config.width, self.surface_config.height);
+        self.stencil_view = make_stencil_view(
+            &self.device,
+            self.surface_config.width,
+            self.surface_config.height,
+        );
     }
 
     fn render(&mut self) -> Result<(), wgpu::SurfaceError> {
@@ -197,9 +200,17 @@ impl State {
                         store: wgpu::StoreOp::Store,
                     },
                 })],
-                depth_stencil_attachment: Some(klyff::TextRenderer::stencil_attachment(
-                    &self.stencil_view,
-                )),
+                depth_stencil_attachment: Some({
+                    let texture_view: &wgpu::TextureView = &self.stencil_view;
+                    wgpu::RenderPassDepthStencilAttachment {
+                        view: texture_view,
+                        depth_ops: None,
+                        stencil_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(0),
+                            store: wgpu::StoreOp::Discard,
+                        }),
+                    }
+                }),
                 occlusion_query_set: None,
                 timestamp_writes: None,
             });
@@ -247,7 +258,7 @@ fn build_text(
     buffer.set_size(font_system, Some(width), Some(height));
     buffer.set_text(
         font_system,
-        "klyff",
+        "kl   k  lkl",
         &Attrs::new().family(Family::SansSerif),
         Shaping::Advanced,
         None,
@@ -301,7 +312,6 @@ fn build_text(
             },
         },
         per_glyph_effect: None,
-        atlas_padding: None,
         gradient_region: None,
     }
 }

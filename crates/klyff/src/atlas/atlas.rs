@@ -55,6 +55,12 @@ pub(super) struct GlyphCacheValue {
 }
 
 /// Descriptor for how to initialize a [`TextureAtlas`].
+///
+/// The default option creates an atlas with the maximum allowed texture size, and grow into a
+/// texture array if it runs out.
+///
+/// You must create this struct with `..Default::default()` since this struct is non
+/// non_exhaustive.
 #[non_exhaustive]
 pub struct TextureAtlasDescriptor {
     /// Initial size of the atlas. Will be clamped to maximum allowed texture size by the device.
@@ -68,6 +74,12 @@ pub struct TextureAtlasDescriptor {
     /// Glyphs are only removed when the atlas runs out of space, this configuration guarantees
     /// all glyphs are alive for some duration.
     pub retain_glyphs_frame_duration: u64,
+    /// Specify a custom scaling for glyphs. If set to [`None`], [`super::DEFAULT_PPEM`] will be
+    /// used.
+    pub pixel_per_em: Option<f32>,
+    /// Specify a custom scaling for glyphs. If set to [`None`], [`super::DEFAULT_PADDING`] will be
+    /// used.
+    pub glyph_padding: Option<(usize, usize)>,
 }
 
 impl Default for TextureAtlasDescriptor {
@@ -77,19 +89,22 @@ impl Default for TextureAtlasDescriptor {
             max_size: None,
             allow_grow: true,
             retain_glyphs_frame_duration: 0,
+            pixel_per_em: None,
+            glyph_padding: None,
         }
     }
 }
 
 impl TextureAtlas {
+    /// Creates a new texture atlas.
+    ///
+    /// This maintains a large texture containing to cache rendered glyphs. Create one and reuse
+    /// for all text rendering.
     pub fn new(device: &wgpu::Device, descriptor: TextureAtlasDescriptor) -> Self {
         let device_max_size = device.limits().max_texture_dimension_2d;
         let device_max_layers = device.limits().max_texture_array_layers;
-        let size = atlas_size_to_extent(
-            descriptor.initial_size,
-            device_max_size,
-            device_max_layers,
-        );
+        let size =
+            atlas_size_to_extent(descriptor.initial_size, device_max_size, device_max_layers);
         let allocators = (0..size.depth_or_array_layers)
             .map(|_| {
                 etagere::BucketedAtlasAllocator::new(etagere::size2(
@@ -123,9 +138,15 @@ impl TextureAtlas {
             cache: Cache::new(),
             current_size: size,
             max_size,
-            ppem: super::DEFAULT_PPEM,
-            padding_x: super::DEFAULT_PADDING,
-            padding_y: super::DEFAULT_PADDING,
+            ppem: descriptor.pixel_per_em.unwrap_or(super::DEFAULT_PPEM),
+            padding_x: descriptor
+                .glyph_padding
+                .map(|x| x.0)
+                .unwrap_or(super::DEFAULT_PADDING),
+            padding_y: descriptor
+                .glyph_padding
+                .map(|x| x.1)
+                .unwrap_or(super::DEFAULT_PADDING),
             allow_grow: descriptor.allow_grow,
             retain_glyphs_frame_duration: descriptor.retain_glyphs_frame_duration,
             bind_group,

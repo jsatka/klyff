@@ -7,20 +7,18 @@ pub struct Text {
     pub scale: f32,
     pub style: TextStyle,
     pub per_glyph_effect: Option<GlyphMap>,
-    /// Override the atlas padding (in pixels) used when storing distance-field glyphs for this
-    /// text.  `None` uses the atlas default.
-    ///
-    /// Increase this when the text uses large outer effects (thick stroke, wide glow) that need
-    /// more room in the atlas beyond the glyph outline.  A glyph already cached with larger
-    /// padding can be reused for requests with smaller padding; a request with larger padding
-    /// evicts and regenerates the glyph.
-    pub atlas_padding: Option<(usize, usize)>,
     /// Screen-space rectangle used to normalise gradient positions.  Vertex positions are mapped
     /// so that the rect's top-left corner is `(0, 0)` and its bottom-right corner is `(1, 1)`.
     ///
     /// When `None`, `region` is used instead.  Set this explicitly when multiple `Text` objects
     /// should share a single gradient that spans all of them.
     pub gradient_region: Option<Rect>,
+}
+
+impl Text {
+    pub(crate) fn atlas_padding(&self) -> Option<(usize, usize)> {
+        todo!()
+    }
 }
 
 pub struct TextStyle {

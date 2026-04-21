@@ -1,7 +1,8 @@
 use wgpu::util::DeviceExt as _;
 
 use crate::{
-    atlas::{self, CachedGlyph, FontData, GlyphKey, TextureAtlasDescriptor},
+    TextureAtlas,
+    atlas::{CachedGlyph, FontData, GlyphKey},
     features::{Features, TextStyleKey, to_style_key, write_style_to_buf},
     pipelines::{
         MsdfPipelineInput, PassMode, RasterizedPipelineInput, msdf_pipeline, rasterized_pipeline,
@@ -13,8 +14,6 @@ use crate::{
 };
 
 pub struct TextRenderer {
-    atlas: atlas::TextureAtlas,
-
     /// Uniform buffer holding `[screen_width_f32, screen_height_f32]`.
     uniform_buf: wgpu::Buffer,
     uniform_bind_group: wgpu::BindGroup,
@@ -66,27 +65,18 @@ struct EffectStorageBuffer {
 }
 
 impl TextRenderer {
-    pub fn new(
-        device: &wgpu::Device,
-        surface_format: wgpu::TextureFormat,
-        atlas_descriptor: TextureAtlasDescriptor,
-    ) -> Self {
-        Self::with_features(Features::empty(), device, surface_format, atlas_descriptor)
+    pub fn new(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -> Self {
+        Self::with_features(Features::empty(), device, surface_format)
     }
 
-    pub fn with_color(
-        device: &wgpu::Device,
-        surface_format: wgpu::TextureFormat,
-        atlas_descriptor: TextureAtlasDescriptor,
-    ) -> Self {
-        Self::with_features(Features::COLOR, device, surface_format, atlas_descriptor)
+    pub fn with_color(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -> Self {
+        Self::with_features(Features::COLOR, device, surface_format)
     }
 
     pub fn with_features(
         features: Features,
         device: &wgpu::Device,
         surface_format: wgpu::TextureFormat,
-        atlas_descriptor: TextureAtlasDescriptor,
     ) -> Self {
         Self::with_custom_pipeline(
             |device, inp| msdf_pipeline(device, inp, features, PassMode::Full),
@@ -94,7 +84,6 @@ impl TextRenderer {
             features,
             device,
             surface_format,
-            atlas_descriptor,
         )
     }
 
@@ -107,9 +96,8 @@ impl TextRenderer {
         features: Features,
         device: &wgpu::Device,
         surface_format: wgpu::TextureFormat,
-        atlas_descriptor: TextureAtlasDescriptor,
     ) -> Self {
-        Self::with_custom_pipelines(
+        Self::construct(
             |device, input| {
                 let make_input = || MsdfPipelineInput {
                     atlas_bind_group_layout: input.atlas_bind_group_layout,
@@ -118,16 +106,13 @@ impl TextRenderer {
                 };
                 let stencil_setup_pipeline =
                     msdf_pipeline(device, make_input(), features, PassMode::StencilSetup);
-                let fill_pipeline =
-                    msdf_pipeline(device, make_input(), features, PassMode::Fill);
-                let stroke_out_pipeline = features.intersects(Features::STROKE_OUT).then(|| {
-                    msdf_pipeline(device, make_input(), features, PassMode::StrokeOut)
-                });
+                let fill_pipeline = msdf_pipeline(device, make_input(), features, PassMode::Fill);
+                let stroke_out_pipeline = features
+                    .intersects(Features::STROKE_OUT)
+                    .then(|| msdf_pipeline(device, make_input(), features, PassMode::StrokeOut));
                 let outer_effects_pipeline = features
                     .intersects(Features::GLOW_OUT | Features::SHADOW)
-                    .then(|| {
-                        msdf_pipeline(device, make_input(), features, PassMode::OuterEffects)
-                    });
+                    .then(|| msdf_pipeline(device, make_input(), features, PassMode::OuterEffects));
                 MsdfRenderingPipelines::StencilMultiDraw {
                     stencil_setup_pipeline: Some(stencil_setup_pipeline),
                     fill_pipeline: Some(fill_pipeline),
@@ -139,7 +124,6 @@ impl TextRenderer {
             features,
             device,
             surface_format,
-            atlas_descriptor,
         )
     }
 
@@ -149,28 +133,23 @@ impl TextRenderer {
         features: Features,
         device: &wgpu::Device,
         surface_format: wgpu::TextureFormat,
-        atlas_descriptor: TextureAtlasDescriptor,
     ) -> Self {
-        Self::with_custom_pipelines(
+        Self::construct(
             |device, inp| MsdfRenderingPipelines::SingleDraw(msdf_pipeline(device, inp)),
             rasterized_pipeline,
             features,
             device,
             surface_format,
-            atlas_descriptor,
         )
     }
 
-    fn with_custom_pipelines(
+    fn construct(
         msdf_pipelines: impl FnOnce(&wgpu::Device, MsdfPipelineInput) -> MsdfRenderingPipelines,
         rasterized_pipeline: impl FnOnce(&wgpu::Device, RasterizedPipelineInput) -> wgpu::RenderPipeline,
         features: Features,
         device: &wgpu::Device,
         surface_format: wgpu::TextureFormat,
-        atlas_descriptor: TextureAtlasDescriptor,
     ) -> Self {
-        let atlas = atlas::TextureAtlas::new(device, atlas_descriptor);
-
         // Uniform buffer: vec2f screen_size.
         let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("klyff uniform buffer"),
@@ -272,7 +251,6 @@ impl TextRenderer {
         );
 
         Self {
-            atlas,
             uniform_buf,
             uniform_bind_group,
             vertex_buf: Vec::new(),
@@ -295,28 +273,12 @@ impl TextRenderer {
         }
     }
 
-    /// Wraps a caller-owned stencil `TextureView` (format `Stencil8`) in a
-    /// `RenderPassDepthStencilAttachment` configured for klyff's multi-pass stencil rendering:
-    /// the stencil buffer is cleared to 0 at the start of the pass and discarded afterwards,
-    /// so no stencil data is preserved between frames.
+    /// Prepare the renderer with input texts.
     ///
-    /// Required when the renderer was created via [`TextRenderer::with_stencil_and_features`];
-    /// the caller owns the texture lifecycle and must reallocate it when the surface resizes.
-    pub fn stencil_attachment(
-        texture_view: &wgpu::TextureView,
-    ) -> wgpu::RenderPassDepthStencilAttachment<'_> {
-        wgpu::RenderPassDepthStencilAttachment {
-            view: texture_view,
-            depth_ops: None,
-            stencil_ops: Some(wgpu::Operations {
-                load: wgpu::LoadOp::Clear(0),
-                store: wgpu::StoreOp::Discard,
-            }),
-        }
-    }
-
+    /// Call this once per frame for all texts to render on screen.
     pub fn prepare<'a>(
         &mut self,
+        atlas: &mut TextureAtlas,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         cmd_encoder: &mut wgpu::CommandEncoder,
@@ -324,7 +286,7 @@ impl TextRenderer {
         surface_size: (u32, u32),
         texts: impl IntoIterator<Item = &'a Text>,
     ) {
-        self.atlas.start_of_frame();
+        atlas.start_of_frame();
         self.vertex_buf.clear();
         self.index_buf.clear();
         self.rasterize_vertex_buf.clear();
@@ -346,11 +308,11 @@ impl TextRenderer {
                         log::warn!("Font {:?} not found, skipping glyph", glyph.font_id);
                         continue;
                     };
-                    let cached_glyph = match self.atlas.retrieve_or_generate_glyph(
+                    let cached_glyph = match atlas.retrieve_or_generate_glyph(
                         GlyphKey::from_glyph(&glyph),
                         &font_data,
                         &mut self.msdf_generator,
-                        text.atlas_padding,
+                        text.atlas_padding(),
                         &device,
                         &queue,
                         cmd_encoder,
@@ -375,7 +337,7 @@ impl TextRenderer {
                     let glyph_size = bounds_em.max - bounds_em.min;
                     let glyph_w = glyph_size.x * glyph.font_size * text.scale;
                     let glyph_h = glyph_size.y * glyph.font_size * text.scale;
-                    let (atlas_width, atlas_height, _) = self.atlas.atlas_size();
+                    let (atlas_width, atlas_height, _) = atlas.atlas_size();
 
                     // Convert from font space (Y-up, pen origin) to screen space (Y-down).
                     let pen_x = text.region.min.x + (glyph.x + glyph.x_offset) * text.scale;
@@ -388,7 +350,7 @@ impl TextRenderer {
                     // padding so that outer effects (glow, stroke, shadow) have room to render
                     // beyond the tight glyph outline.
                     let (rect, uv) = if msdf_em_size.is_some() {
-                        let ppem = self.atlas.ppem();
+                        let ppem = atlas.ppem();
                         let expand_x =
                             region.padding_x as f32 / ppem * glyph.font_size * text.scale;
                         let expand_y =
@@ -480,7 +442,7 @@ impl TextRenderer {
                         // that doesn't exist, producing visual artifacts.
                         let pixels_per_em = glyph.font_size * text.scale;
                         let max_outer_radius =
-                            pixels_per_em * region.padding_x as f32 / self.atlas.ppem();
+                            pixels_per_em * region.padding_x as f32 / atlas.ppem();
 
                         let style_override_owned = finished_glyph.style_override.take();
                         let (glyph_style_key, style): (TextStyleKey, &TextStyle) = if let Some(so) =
@@ -678,9 +640,10 @@ impl TextRenderer {
         }
     }
 
-    pub fn render(&self, pass: &mut wgpu::RenderPass<'_>) {
+    /// Render with data provided in [`Self::prepare`].
+    pub fn render(&self, pass: &mut wgpu::RenderPass<'_>, atlas: &TextureAtlas) {
         if self.msdf_index_count > 0 {
-            pass.set_bind_group(0, self.atlas.bind_group(), &[]);
+            pass.set_bind_group(0, atlas.bind_group(), &[]);
             pass.set_bind_group(1, &self.uniform_bind_group, &[]);
             if let Some(storage_bg) = &self.storage_bind_group {
                 pass.set_bind_group(2, storage_bg, &[]);
@@ -728,7 +691,7 @@ impl TextRenderer {
 
         if self.rasterize_index_count > 0 {
             pass.set_pipeline(&self.rasterize_pipeline);
-            pass.set_bind_group(0, self.atlas.bind_group(), &[]);
+            pass.set_bind_group(0, atlas.bind_group(), &[]);
             pass.set_bind_group(1, &self.uniform_bind_group, &[]);
             pass.set_vertex_buffer(0, self.gpu_rasterize_vertex_buf.slice(..));
             pass.set_index_buffer(

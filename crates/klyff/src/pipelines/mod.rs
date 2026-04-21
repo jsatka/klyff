@@ -74,6 +74,29 @@ impl PassMode {
     }
 
     fn stencil_state(&self) -> Option<wgpu::DepthStencilState> {
+        fn make_stencil_state(
+            compare: wgpu::CompareFunction,
+            pass_op: wgpu::StencilOperation,
+        ) -> wgpu::DepthStencilState {
+            wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Stencil8,
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::Always,
+                stencil: wgpu::StencilState {
+                    front: wgpu::StencilFaceState {
+                        compare,
+                        fail_op: wgpu::StencilOperation::Keep,
+                        depth_fail_op: wgpu::StencilOperation::Keep,
+                        pass_op,
+                    },
+                    back: wgpu::StencilFaceState::IGNORE,
+                    read_mask: 0xFF,
+                    write_mask: 0xFF,
+                },
+                bias: wgpu::DepthBiasState::default(),
+            }
+        }
+
         match self {
             PassMode::Full => None,
             PassMode::StencilSetup => Some(make_stencil_state(
@@ -81,7 +104,7 @@ impl PassMode {
                 wgpu::StencilOperation::Replace,
             )),
             PassMode::Fill => Some(make_stencil_state(
-                wgpu::CompareFunction::Always,
+                wgpu::CompareFunction::Less,
                 wgpu::StencilOperation::Keep,
             )),
             PassMode::StrokeOut => Some(make_stencil_state(
@@ -291,29 +314,6 @@ pub(crate) fn rasterized_pipeline(
         multiview: None,
         cache: None,
     })
-}
-
-fn make_stencil_state(
-    compare: wgpu::CompareFunction,
-    pass_op: wgpu::StencilOperation,
-) -> wgpu::DepthStencilState {
-    wgpu::DepthStencilState {
-        format: wgpu::TextureFormat::Stencil8,
-        depth_write_enabled: false,
-        depth_compare: wgpu::CompareFunction::Always,
-        stencil: wgpu::StencilState {
-            front: wgpu::StencilFaceState {
-                compare,
-                fail_op: wgpu::StencilOperation::Keep,
-                depth_fail_op: wgpu::StencilOperation::Keep,
-                pass_op,
-            },
-            back: wgpu::StencilFaceState::IGNORE,
-            read_mask: 0xFF,
-            write_mask: 0xFF,
-        },
-        bias: wgpu::DepthBiasState::default(),
-    }
 }
 
 /// Preprocesses `source` by stripping `//#ifdef` … `//#endif` blocks whose

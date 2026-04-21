@@ -157,8 +157,8 @@ impl TextureAtlas {
     /// - `font`: Font data. Retrieve it from cosmic_text's [`cosmic_text::FontSystem`].
     /// - `generator`: Cached MSDF generator.
     /// - `padding_request`: Override atlas padding `(x, y)` for distance-field glyphs.
-    ///   `None` uses the atlas default.  A glyph already cached with **larger** padding can be
-    ///   reused; a request with **larger** padding than the cached version evicts the old entry
+    ///   `None` uses the atlas default.  A glyph already cached with larger padding can be
+    ///   reused; a request with larger padding than the cached version evicts the old entry
     ///   and regenerates the glyph at the new size.
     /// - `device`: wgpu device.
     /// - `queue`: wgpu queue.
@@ -200,16 +200,14 @@ impl TextureAtlas {
 
         if let Some(v) = self.cache.get(&unsized_key) {
             // Reuse if the cached padding is at least as large as requested.
-            if v.region.padding_x as usize >= req_px.0
-                && v.region.padding_y as usize >= req_px.1
-            {
+            if v.region.padding_x as usize >= req_px.0 && v.region.padding_y as usize >= req_px.1 {
                 return Ok(CachedGlyph::DistanceField {
                     region: v.region,
                     em_size: v.em_size,
                     bounds_em: v.bounds_em,
                 });
             }
-            // Requested padding is larger — evict and regenerate below.
+            // Requested padding is larger - evict and regenerate below.
             let alloc_id = v.alloc_id;
             let layer = v.region.layer as usize;
             self.cache.remove(&unsized_key);
@@ -253,12 +251,7 @@ impl TextureAtlas {
                 let height = inner_height + req_px.1 * 2;
 
                 let (region, alloc_id) = self
-                    .try_allocate(
-                        device,
-                        encoder,
-                        (width, height),
-                        req_px,
-                    )
+                    .try_allocate(device, encoder, (width, height), req_px)
                     .ok_or_else(|| WriteGlyphError::OutOfAtlasSpace)?;
                 self.cache.insert(
                     unsized_key,

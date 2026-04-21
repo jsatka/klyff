@@ -127,9 +127,16 @@ fn render_frame(
                     store: wgpu::StoreOp::Store,
                 },
             })],
-            depth_stencil_attachment: stencil_view
-                .as_ref()
-                .map(TextRenderer::stencil_attachment),
+            depth_stencil_attachment: stencil_view.as_ref().map(|x| {
+                wgpu::RenderPassDepthStencilAttachment {
+                    view: x,
+                    depth_ops: None,
+                    stencil_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                }
+            }),
             occlusion_query_set: None,
             timestamp_writes: None,
         });
@@ -210,7 +217,14 @@ macro_rules! render_test {
                 SURFACE_FORMAT,
                 TextureAtlasDescriptor::default(),
             );
-            render_frame(&device, &queue, &mut renderer, &mut font_system, &text, false);
+            render_frame(
+                &device,
+                &queue,
+                &mut renderer,
+                &mut font_system,
+                &text,
+                false,
+            );
         }
     };
 }
@@ -253,7 +267,14 @@ macro_rules! stencil_render_test {
                 SURFACE_FORMAT,
                 TextureAtlasDescriptor::default(),
             );
-            render_frame(&device, &queue, &mut renderer, &mut font_system, &text, true);
+            render_frame(
+                &device,
+                &queue,
+                &mut renderer,
+                &mut font_system,
+                &text,
+                true,
+            );
         }
     };
 }

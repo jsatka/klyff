@@ -69,7 +69,7 @@ struct Effect {
 //#endif
 
 struct VertexOutput {
-    @builtin(position) clip_position: vec4f,
+    @builtin(position) @invariant clip_position: vec4f,
     @location(0) uvw: vec3f,
     // Size of 1 em in screen space.
     @location(1) @interpolate(flat) em_size: f32,
@@ -315,6 +315,7 @@ fn fs_stencil_pass(in: VertexOutput) -> @location(0) vec4f {
     return vec4f(0.0);
 }
 
+//#ifdef ANY
 @fragment
 fn fs_fill_pass(in: VertexOutput) -> @location(0) vec4f {
     // Glyph fill pass: draw glyph body and inner effects.
@@ -323,14 +324,12 @@ fn fs_fill_pass(in: VertexOutput) -> @location(0) vec4f {
     let true_sdf = s.a;
     let true_dist = color_to_dist(true_sdf, in.em_size);
 
-//#ifdef ANY
+    var state = initial_step();
     let effect = effects[in.effect_index];
-//#endif
     var gradient_pos = vec2f(0.0);
 //#ifdef ANY_GRADIENT
     gradient_pos = in.gradient_pos;
 //#endif
-    var state = initial_step();
 
 //#ifdef STROKE_IN
     state = apply_stroke_in(state, msdf, true_dist, in.em_size, effect, gradient_pos);
@@ -350,20 +349,18 @@ fn fs_stroke_out_pass(in: VertexOutput) -> @location(0) vec4f {
     let true_sdf = s.a;
     let true_dist = color_to_dist(true_sdf, in.em_size);
 
-//#ifdef ANY
+    var state = initial_step();
     let effect = effects[in.effect_index];
-//#endif
     var gradient_pos = vec2f(0.0);
 //#ifdef ANY_GRADIENT
     gradient_pos = in.gradient_pos;
 //#endif
-    var state = initial_step();
 
 //#ifdef STROKE_OUT
     state = apply_stroke_out(state, true_dist, in.em_size, effect, gradient_pos);
     if state.composite_mask < 0.5 { discard; }
-    return finalize(state.out);
 //#endif
+    return finalize(state.out);
 }
 
 @fragment
@@ -374,14 +371,12 @@ fn fs_outer_pass(in: VertexOutput) -> @location(0) vec4f {
     let true_sdf = s.a;
     let true_dist = color_to_dist(true_sdf, in.em_size);
 
-//#ifdef ANY
+    var state = initial_step();
     let effect = effects[in.effect_index];
-//#endif
     var gradient_pos = vec2f(0.0);
 //#ifdef ANY_GRADIENT
     gradient_pos = in.gradient_pos;
 //#endif
-    var state = initial_step();
 
 //#ifdef STROKE_OUT
     state.expand_out_dist = effect.stroke_out_size;
@@ -395,6 +390,7 @@ fn fs_outer_pass(in: VertexOutput) -> @location(0) vec4f {
 //#endif
     return finalize(blend_premult(shadow_out_op, state.out));
 }
+//#endif
 
 @fragment
 fn fs_full(in: VertexOutput) -> @location(0) vec4f {
@@ -405,12 +401,12 @@ fn fs_full(in: VertexOutput) -> @location(0) vec4f {
     var out = vec4f(1.0, 1.0, 1.0, coverage(msdf, in.em_size));
 
 //#ifdef ANY
+    var state = initial_step();
     let effect = effects[in.effect_index];
     var gradient_pos = vec2f(0.0);
 //#ifdef ANY_GRADIENT
     gradient_pos = in.gradient_pos;
 //#endif
-    var state = initial_step();
 
 //#ifdef STROKE_IN
     state = apply_stroke_in(state, msdf, true_dist, in.em_size, effect, gradient_pos);
