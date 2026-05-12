@@ -75,8 +75,9 @@ struct State {
     surface: wgpu::Surface<'static>,
     surface_config: wgpu::SurfaceConfiguration,
     text_resources: klyff::TextRenderer,
+    atlas: klyff::TextureAtlas,
     font_system: klyff::cosmic_text::FontSystem,
-    text: klyff::Text,
+    text: klyff::StyledText,
     stencil_view: wgpu::TextureView,
 }
 
@@ -125,12 +126,13 @@ impl State {
         };
         surface.configure(&device, &surface_config);
 
-        let text_resources = klyff::TextRenderer::with_stencil_and_features(
+        let text_resources = klyff::TextRenderer::with_multipass_styling(
             Features::all(),
             &device,
             surface_format,
-            klyff::TextureAtlasDescriptor::default(),
+            wgpu::TextureFormat::Stencil8,
         );
+        let atlas = klyff::TextureAtlas::new(&device, klyff::TextureAtlasDescriptor::default());
 
         let mut font_system = klyff::cosmic_text::FontSystem::new();
         let text = build_text(&mut font_system, size.width as f32, size.height as f32);
@@ -144,6 +146,7 @@ impl State {
             surface,
             surface_config,
             text_resources,
+            atlas,
             font_system,
             text,
             stencil_view,
@@ -175,6 +178,7 @@ impl State {
             });
 
         self.text_resources.prepare(
+            &mut self.atlas,
             &self.device,
             &self.queue,
             &mut encoder,
@@ -215,7 +219,7 @@ impl State {
                 timestamp_writes: None,
             });
 
-            self.text_resources.render(&mut pass);
+            self.text_resources.render(&mut pass, &self.atlas);
         }
 
         self.queue.submit(std::iter::once(encoder.finish()));
@@ -250,7 +254,7 @@ fn build_text(
     font_system: &mut klyff::cosmic_text::FontSystem,
     width: f32,
     height: f32,
-) -> klyff::Text {
+) -> klyff::StyledText {
     use klyff::cosmic_text::{Attrs, Buffer, Family, Metrics, Shaping};
 
     let metrics = Metrics::new(72.0, 90.0);
@@ -265,53 +269,52 @@ fn build_text(
     );
     buffer.shape_until_scroll(font_system, false);
 
-    klyff::Text {
-        text_buffer: buffer,
-        region: klyff::Rect::from_xywh(40.0, 40.0, width - 80.0, height - 80.0),
-        scale: 1.0,
-        style: klyff::TextStyle {
-            // White-to-gold vertical gradient on the fill.
-            color: klyff::Color::WHITE,
+    let text = klyff::Text::new(
+        0,
+        buffer,
+        klyff::Rect::from_xywh(40.0, 40.0, width - 80.0, height - 80.0),
+    );
+    let style = klyff::TextStyle {
+        // White-to-gold vertical gradient on the fill.
+        color: klyff::Color::WHITE,
+        gradient: klyff::Gradient {
+            second_color: klyff::Color::from_hex(0xFFCC33),
+            direction: glam::vec2(0.0, 1.0),
+        },
+        // Red outer stroke with a slight orange gradient.
+        stroke_out: klyff::Outline {
+            color: klyff::Color::from_rgb(0.9, 0.1, 0.1),
             gradient: klyff::Gradient {
-                second_color: klyff::Color::from_hex(0xFFCC33),
+                second_color: klyff::Color::from_rgb(1.0, 0.4, 0.0),
                 direction: glam::vec2(0.0, 1.0),
             },
-            // Red outer stroke with a slight orange gradient.
-            stroke_out: klyff::Outline {
-                color: klyff::Color::from_rgb(0.9, 0.1, 0.1),
-                gradient: klyff::Gradient {
-                    second_color: klyff::Color::from_rgb(1.0, 0.4, 0.0),
-                    direction: glam::vec2(0.0, 1.0),
-                },
-                width: 3.0,
-            },
-            // Thin dark inner stroke for crispness.
-            stroke_in: klyff::Outline {
-                color: klyff::Color::from_rgb(0.1, 0.05, 0.0),
-                gradient: klyff::Gradient::default(),
-                width: 1.0,
-            },
-            // Soft cyan outer glow.
-            glow_out: klyff::Glow {
-                color: klyff::Color::from_rgba(0.0, 0.8, 1.0, 0.6),
-                size: 3.0,
-                spread: 0.0,
-            },
-            // Warm inner glow.
-            glow_in: klyff::Glow {
-                color: klyff::Color::from_rgba(0.0, 0.8, 0.0, 0.6),
-                size: 0.5,
-                spread: 0.0,
-            },
-            // Soft drop shadow offset down-right.
-            shadow: klyff::Shadow {
-                color: klyff::Color::from_rgba(0.0, 0.0, 0.0, 0.7),
-                direction: glam::vec2(3.0, 3.0),
-                size: 1.0,
-                spread: 0.0,
-            },
+            width: 3.0,
         },
-        per_glyph_effect: None,
-        gradient_region: None,
-    }
+        // Thin dark inner stroke for crispness.
+        stroke_in: klyff::Outline {
+            color: klyff::Color::from_rgb(0.1, 0.05, 0.0),
+            gradient: klyff::Gradient::default(),
+            width: 1.0,
+        },
+        // Soft cyan outer glow.
+        glow_out: klyff::Glow {
+            color: klyff::Color::from_rgba(0.0, 0.8, 1.0, 0.6),
+            size: 3.0,
+            spread: 0.0,
+        },
+        // Warm inner glow.
+        glow_in: klyff::Glow {
+            color: klyff::Color::from_rgba(0.0, 0.8, 0.0, 0.6),
+            size: 0.5,
+            spread: 0.0,
+        },
+        // Soft drop shadow offset down-right.
+        shadow: klyff::Shadow {
+            color: klyff::Color::from_rgba(0.0, 0.0, 0.0, 0.7),
+            direction: glam::vec2(3.0, 3.0),
+            size: 1.0,
+            spread: 0.0,
+        },
+    };
+    klyff::StyledText::new(text, style)
 }

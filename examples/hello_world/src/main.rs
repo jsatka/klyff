@@ -75,8 +75,9 @@ struct State {
     surface_config: wgpu::SurfaceConfiguration,
 
     text_renderer: klyff::TextRenderer,
+    atlas: klyff::TextureAtlas,
     font_system: klyff::cosmic_text::FontSystem,
-    text: klyff::Text,
+    text: klyff::StyledText,
 }
 
 impl State {
@@ -124,11 +125,8 @@ impl State {
         };
         surface.configure(&device, &surface_config);
 
-        let text_renderer = klyff::TextRenderer::new(
-            &device,
-            surface_format,
-            klyff::TextureAtlasDescriptor::default(),
-        );
+        let text_renderer = klyff::TextRenderer::new(&device, surface_format);
+        let atlas = klyff::TextureAtlas::new(&device, klyff::TextureAtlasDescriptor::default());
 
         let mut font_system = klyff::cosmic_text::FontSystem::new();
 
@@ -141,6 +139,7 @@ impl State {
             surface,
             surface_config,
             text_renderer,
+            atlas,
             font_system,
             text,
         }
@@ -166,6 +165,7 @@ impl State {
             });
 
         self.text_renderer.prepare(
+            &mut self.atlas,
             &self.device,
             &self.queue,
             &mut encoder,
@@ -196,7 +196,7 @@ impl State {
                 timestamp_writes: None,
             });
 
-            self.text_renderer.render(&mut pass);
+            self.text_renderer.render(&mut pass, &self.atlas);
         }
 
         self.queue.submit(std::iter::once(encoder.finish()));
@@ -213,7 +213,7 @@ fn build_text(
     font_system: &mut klyff::cosmic_text::FontSystem,
     width: f32,
     height: f32,
-) -> klyff::Text {
+) -> klyff::StyledText {
     use klyff::cosmic_text::{Attrs, Buffer, Family, Metrics, Shaping};
 
     let metrics = Metrics::new(48.0, 60.0);
@@ -228,13 +228,10 @@ fn build_text(
     );
     buffer.shape_until_scroll(font_system, false);
 
-    klyff::Text {
-        text_buffer: buffer,
-        region: klyff::Rect::from_xywh(40.0, 40.0, width - 80.0, height - 80.0),
-        scale: 1.0,
-        style: klyff::TextStyle::default(),
-        per_glyph_effect: None,
-        atlas_padding: None,
-        gradient_region: None,
-    }
+    let text = klyff::Text::new(
+        0,
+        buffer,
+        klyff::Rect::from_xywh(40.0, 40.0, width - 80.0, height - 80.0),
+    );
+    klyff::StyledText::new(text, klyff::TextStyle::default())
 }

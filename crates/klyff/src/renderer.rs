@@ -1,281 +1,163 @@
-use wgpu::util::DeviceExt as _;
+use std::collections::HashMap;
 
 use crate::{
-    TextureAtlas,
-    atlas::{CachedGlyph, FontData, GlyphKey},
-    features::{Features, TextStyleKey, to_style_key, write_style_to_buf},
-    pipelines::{
-        MsdfPipelineInput, PassMode, RasterizedPipelineInput, msdf_pipeline, rasterized_pipeline,
-    },
-    types::{
-        Glyph, Rect, Text, TextStyle, VertexData, VertexDataRasterized, VertexDataWithStorage,
-        VertexDataWithStorageAndGradient,
-    },
+    BuiltinMsdfPipelineType, Color, DecodedGlyph, EffectEncoder, EncoderContext, Features,
+    GlyphEffect, MeshEncoder, MsdfPipelineInput, MsdfTextPipeline, RasterizedPipelineInput,
+    RasterizedTextPipeline, Rect, StyledText, TextStyle, TextureAtlas,
+    pipelines::{ScreenSizeUniform, storage_bind_group_layout, uniform_bind_group_layout},
 };
 
-pub struct TextRenderer {
-    /// Uniform buffer holding `[screen_width_f32, screen_height_f32]`.
-    uniform_buf: wgpu::Buffer,
-    uniform_bind_group: wgpu::BindGroup,
-
-    vertex_buf: Vec<u8>,
-    index_buf: Vec<u16>,
-    gpu_vertex_buf: wgpu::Buffer,
-    gpu_index_buf: wgpu::Buffer,
-    msdf_index_count: u32,
-
-    /// Pipeline for rasterized colour-bitmap glyphs.
-    rasterize_pipeline: wgpu::RenderPipeline,
-    rasterize_vertex_buf: Vec<u8>,
-    rasterize_index_buf: Vec<u16>,
-    gpu_rasterize_vertex_buf: wgpu::Buffer,
-    gpu_rasterize_index_buf: wgpu::Buffer,
-    rasterize_index_count: u32,
-
-    /// Storage buffer for per-glyph effect data (outline, glow, shadow).
-    /// Allocated only when at least one of those features is enabled.
-    storage_buf: Option<EffectStorageBuffer>,
-    storage_bind_group_layout: Option<wgpu::BindGroupLayout>,
-    storage_bind_group: Option<wgpu::BindGroup>,
-
-    enabled_features: Features,
-    msdf_generator: klyff_msdf::MsdfGenerator,
-
-    pipeline: MsdfRenderingPipelines,
+/// A single MSDF sub-pass — a pipeline paired with the effect encoder that feeds it.
+struct MsdfPass {
+    pipeline: MsdfTextPipeline,
+    encoder: EffectEncoder,
+    effect_builder: fn(&TextStyle, &DecodedGlyph, Rect) -> GlyphEffect,
 }
 
-enum MsdfRenderingPipelines {
-    SingleDraw(wgpu::RenderPipeline),
-    StencilMultiDraw {
-        /// Pass 1: marks glyph-interior pixels in the stencil buffer.
-        stencil_setup_pipeline: Option<wgpu::RenderPipeline>,
-        /// Pass 2: fill + inner stroke + inner glow.
-        fill_pipeline: Option<wgpu::RenderPipeline>,
-        /// Pass 3: outer stroke (only when `STROKE_OUT` is enabled).
-        stroke_out_pipeline: Option<wgpu::RenderPipeline>,
-        /// Pass 4: outer glow + shadow (only when `GLOW_OUT` or `SHADOW` is enabled).
-        outer_effects_pipeline: Option<wgpu::RenderPipeline>,
+/// Pipeline for rendering MSDF path, either single pass or layered multi pass to draw each layer.
+enum MsdfPipeline {
+    Single(MsdfPass),
+    Multi {
+        stencil_setup: MsdfPass,
+        fill: MsdfPass,
+        stroke_in: Option<MsdfPass>,
+        glow_in: Option<MsdfPass>,
+        stroke_out: Option<MsdfPass>,
+        glow_out: Option<MsdfPass>,
+        shadow: Option<MsdfPass>,
     },
 }
 
-struct EffectStorageBuffer {
-    buffer: wgpu::Buffer,
-    write: Vec<u8>,
-    index_lookup: Vec<(TextStyleKey, usize)>,
+/// High-level text renderer with MSDF.
+///
+/// Convenient wrapper for rendering [`StyledText`]. For more control, use the lower-level API
+/// ([`MeshEncoder`], [`EffectEncoder`], [`MsdfTextPipeline`], [`RasterizedTextPipeline`]).
+pub struct TextRenderer {
+    #[allow(dead_code)]
+    enabled_features: Features,
+    msdf_generator: klyff_msdf::MsdfGenerator,
+    mesh_encoder: MeshEncoder,
+    msdf_pipeline: Box<MsdfPipeline>,
+    rasterized_pipeline: RasterizedTextPipeline,
+    screen_size_uniform: ScreenSizeUniform,
 }
 
 impl TextRenderer {
     pub fn new(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -> Self {
-        Self::with_features(Features::empty(), device, surface_format)
-    }
+        let atlas_bgl = TextureAtlas::bind_group_layout(device);
+        let uniform_bgl = uniform_bind_group_layout(device);
+        let storage_bgl = storage_bind_group_layout(device);
 
-    pub fn with_color(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -> Self {
-        Self::with_features(Features::COLOR, device, surface_format)
-    }
-
-    pub fn with_features(
-        features: Features,
-        device: &wgpu::Device,
-        surface_format: wgpu::TextureFormat,
-    ) -> Self {
-        Self::with_custom_pipeline(
-            |device, inp| msdf_pipeline(device, inp, features, PassMode::Full),
-            rasterized_pipeline,
-            features,
+        let mesh_encoder = MeshEncoder::new(device);
+        let rasterized_pipeline = RasterizedTextPipeline::new(
             device,
-            surface_format,
-        )
-    }
-
-    /// Creates a renderer that uses multiple draw call and stencil to prevent outer effects
-    /// (stroke_out, glow_out, shadow) from bleeding over adjacent glyph bodies.
-    ///
-    /// The caller must pass `renderer.stencil_attachment()` as the `depth_stencil_attachment`
-    /// in the `RenderPassDescriptor` each frame. See [`TextRenderer::stencil_attachment`].
-    pub fn with_stencil_and_features(
-        features: Features,
-        device: &wgpu::Device,
-        surface_format: wgpu::TextureFormat,
-    ) -> Self {
-        Self::construct(
-            |device, input| {
-                let make_input = || MsdfPipelineInput {
-                    atlas_bind_group_layout: input.atlas_bind_group_layout,
-                    storage_buffer_layout: input.storage_buffer_layout,
-                    surface_format: input.surface_format,
-                };
-                let stencil_setup_pipeline =
-                    msdf_pipeline(device, make_input(), features, PassMode::StencilSetup);
-                let fill_pipeline = msdf_pipeline(device, make_input(), features, PassMode::Fill);
-                let stroke_out_pipeline = features
-                    .intersects(Features::STROKE_OUT)
-                    .then(|| msdf_pipeline(device, make_input(), features, PassMode::StrokeOut));
-                let outer_effects_pipeline = features
-                    .intersects(Features::GLOW_OUT | Features::SHADOW)
-                    .then(|| msdf_pipeline(device, make_input(), features, PassMode::OuterEffects));
-                MsdfRenderingPipelines::StencilMultiDraw {
-                    stencil_setup_pipeline: Some(stencil_setup_pipeline),
-                    fill_pipeline: Some(fill_pipeline),
-                    stroke_out_pipeline,
-                    outer_effects_pipeline,
-                }
-            },
-            rasterized_pipeline,
-            features,
-            device,
-            surface_format,
-        )
-    }
-
-    pub fn with_custom_pipeline(
-        msdf_pipeline: impl FnOnce(&wgpu::Device, MsdfPipelineInput) -> wgpu::RenderPipeline,
-        rasterized_pipeline: impl FnOnce(&wgpu::Device, RasterizedPipelineInput) -> wgpu::RenderPipeline,
-        features: Features,
-        device: &wgpu::Device,
-        surface_format: wgpu::TextureFormat,
-    ) -> Self {
-        Self::construct(
-            |device, inp| MsdfRenderingPipelines::SingleDraw(msdf_pipeline(device, inp)),
-            rasterized_pipeline,
-            features,
-            device,
-            surface_format,
-        )
-    }
-
-    fn construct(
-        msdf_pipelines: impl FnOnce(&wgpu::Device, MsdfPipelineInput) -> MsdfRenderingPipelines,
-        rasterized_pipeline: impl FnOnce(&wgpu::Device, RasterizedPipelineInput) -> wgpu::RenderPipeline,
-        features: Features,
-        device: &wgpu::Device,
-        surface_format: wgpu::TextureFormat,
-    ) -> Self {
-        // Uniform buffer: vec2f screen_size.
-        let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("klyff uniform buffer"),
-            size: 8,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let uniform_bind_group_layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("klyff uniform bind group layout"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                }],
-            });
-        let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("klyff uniform bind group"),
-            layout: &uniform_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform_buf.as_entire_binding(),
-            }],
-        });
-
-        let storage_bind_group_layout = features.needs_storage().then(|| {
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("klyff glyph effect storage buffer layout"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                }],
-            })
-        });
-        let storage_buf = features.needs_storage().then(|| {
-            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("klyff glyph effect storage buffer"),
-                size: 1024,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            EffectStorageBuffer {
-                buffer,
-                write: vec![],
-                index_lookup: vec![],
-            }
-        });
-        let gpu_index_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("klyff msdf index buffer"),
-            size: 1024,
-            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let gpu_vertex_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("klyff msdf vertex buffer"),
-            size: 1024,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let gpu_rasterize_index_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("klyff rasterized index buffer"),
-            size: 1024,
-            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let gpu_rasterize_vertex_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("klyff rasterized vertex buffer"),
-            size: 1024,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
-        let atlas_bind_group_layout = crate::TextureAtlas::bind_group_layout(device);
-        let pipeline = msdf_pipelines(
-            device,
-            MsdfPipelineInput {
-                atlas_bind_group_layout: &atlas_bind_group_layout,
-                storage_buffer_layout: storage_bind_group_layout.as_ref(),
+            RasterizedPipelineInput {
+                atlas_bind_group_layout: &atlas_bgl,
+                uniform_bind_group_layout: &uniform_bgl,
                 surface_format,
             },
         );
-        let rasterize_pipeline = rasterized_pipeline(
+
+        let pipeline = MsdfTextPipeline::built_in(
             device,
-            RasterizedPipelineInput {
-                atlas_bind_group_layout: &atlas_bind_group_layout,
+            MsdfPipelineInput {
+                atlas_bind_group_layout: &atlas_bgl,
+                uniform_bind_group_layout: &uniform_bgl,
+                storage_buffer_layout: &storage_bgl,
                 surface_format,
+                stencil_format: wgpu::TextureFormat::Depth24PlusStencil8,
             },
+            BuiltinMsdfPipelineType::SinglePass,
         );
 
         Self {
-            uniform_buf,
-            uniform_bind_group,
-            vertex_buf: Vec::new(),
-            index_buf: Vec::new(),
-            gpu_vertex_buf,
-            gpu_index_buf,
-            msdf_index_count: 0,
-            pipeline,
-            rasterize_vertex_buf: Vec::new(),
-            rasterize_index_buf: Vec::new(),
-            gpu_rasterize_vertex_buf,
-            gpu_rasterize_index_buf,
-            rasterize_index_count: 0,
-            rasterize_pipeline,
-            storage_buf,
-            storage_bind_group_layout,
-            storage_bind_group: None,
-            enabled_features: features,
+            enabled_features: Features::empty(),
             msdf_generator: klyff_msdf::MsdfGenerator::new(),
+            mesh_encoder,
+            msdf_pipeline: Box::new(MsdfPipeline::Single(MsdfPass {
+                pipeline,
+                encoder: EffectEncoder::new(device),
+                effect_builder: effect_full,
+            })),
+            rasterized_pipeline,
+            screen_size_uniform: ScreenSizeUniform::new(device),
         }
     }
 
-    /// Prepare the renderer with input texts.
-    ///
-    /// Call this once per frame for all texts to render on screen.
+    /// Creates a renderer that uses multiple draw calls and stencil to prevent outer effects
+    /// (stroke_out, glow_out, shadow) from bleeding over adjacent glyph bodies. The caller must
+    /// pass a compatible stencil attachment in its `RenderPassDescriptor` each frame.
+    pub fn with_multipass_styling(
+        features: Features,
+        device: &wgpu::Device,
+        surface_format: wgpu::TextureFormat,
+        stencil_format: wgpu::TextureFormat,
+    ) -> Self {
+        let atlas_bgl = TextureAtlas::bind_group_layout(device);
+        let uniform_bgl = uniform_bind_group_layout(device);
+        let storage_bgl = storage_bind_group_layout(device);
+
+        let mesh_encoder = MeshEncoder::new(device);
+        let rasterized_pipeline = RasterizedTextPipeline::new(
+            device,
+            RasterizedPipelineInput {
+                atlas_bind_group_layout: &atlas_bgl,
+                uniform_bind_group_layout: &uniform_bgl,
+                surface_format,
+            },
+        );
+
+        let make_pass = |ty: BuiltinMsdfPipelineType,
+                         builder: fn(&TextStyle, &DecodedGlyph, Rect) -> GlyphEffect|
+         -> MsdfPass {
+            MsdfPass {
+                pipeline: MsdfTextPipeline::built_in(
+                    device,
+                    MsdfPipelineInput {
+                        atlas_bind_group_layout: &atlas_bgl,
+                        uniform_bind_group_layout: &uniform_bgl,
+                        storage_buffer_layout: &storage_bgl,
+                        surface_format,
+                        stencil_format,
+                    },
+                    ty,
+                ),
+                encoder: EffectEncoder::new(device),
+                effect_builder: builder,
+            }
+        };
+
+        let multi = MsdfPipeline::Multi {
+            stencil_setup: make_pass(BuiltinMsdfPipelineType::StencilSetup, effect_stencil),
+            fill: make_pass(BuiltinMsdfPipelineType::Fill, effect_fill),
+            stroke_in: features
+                .contains(Features::STROKE_IN)
+                .then(|| make_pass(BuiltinMsdfPipelineType::Fill, effect_stroke_in)),
+            glow_in: features
+                .contains(Features::GLOW_IN)
+                .then(|| make_pass(BuiltinMsdfPipelineType::Fill, effect_glow_in)),
+            stroke_out: features
+                .contains(Features::STROKE_OUT)
+                .then(|| make_pass(BuiltinMsdfPipelineType::StrokeOut, effect_stroke_out)),
+            glow_out: features
+                .contains(Features::GLOW_OUT)
+                .then(|| make_pass(BuiltinMsdfPipelineType::OuterGlow, effect_glow_out)),
+            shadow: features
+                .contains(Features::SHADOW)
+                .then(|| make_pass(BuiltinMsdfPipelineType::Shadow, effect_shadow)),
+        };
+
+        Self {
+            enabled_features: features,
+            msdf_generator: klyff_msdf::MsdfGenerator::new(),
+            mesh_encoder,
+            msdf_pipeline: Box::new(multi),
+            rasterized_pipeline,
+            screen_size_uniform: ScreenSizeUniform::new(device),
+        }
+    }
+
+    /// Prepare the renderer for rendering. Call once per frame.
     pub fn prepare<'a>(
         &mut self,
         atlas: &mut TextureAtlas,
@@ -284,459 +166,224 @@ impl TextRenderer {
         cmd_encoder: &mut wgpu::CommandEncoder,
         font_system: &mut cosmic_text::FontSystem,
         surface_size: (u32, u32),
-        texts: impl IntoIterator<Item = &'a Text>,
+        styled_texts: impl IntoIterator<Item = &'a StyledText>,
     ) {
-        atlas.start_of_frame();
-        self.vertex_buf.clear();
-        self.index_buf.clear();
-        self.rasterize_vertex_buf.clear();
-        self.rasterize_index_buf.clear();
-        if let Some(storage_buf) = &mut self.storage_buf {
-            storage_buf.write.clear();
-            storage_buf.index_lookup.clear();
+        let styled: Vec<&StyledText> = styled_texts.into_iter().collect();
+        let styles: HashMap<u64, &StyledText> =
+            styled.iter().copied().map(|s| (s.text.id, s)).collect();
+
+        {
+            let ctx = EncoderContext {
+                atlas,
+                msdf_generator: &mut self.msdf_generator,
+                device,
+                queue,
+                cmd_encoder,
+                font_system,
+            };
+            self.mesh_encoder
+                .encode(ctx, styled.into_iter().map(|x| &x.text));
         }
-        let (surface_width, surface_height) = surface_size;
+        self.screen_size_uniform
+            .encode(queue, surface_size.0, surface_size.1);
 
-        let mut storage_buf_index = 0;
-        let mut vertex_buf_index = 0;
-        let mut rasterized_vertex_buf_index = 0;
+        let fallback_style = TextStyle::default();
 
-        for text in texts {
-            for layout_run in text.text_buffer.layout_runs() {
-                for glyph in layout_run.glyphs {
-                    let Some(font_data) = FontData::from_glyph(font_system, glyph) else {
-                        log::warn!("Font {:?} not found, skipping glyph", glyph.font_id);
-                        continue;
-                    };
-                    let cached_glyph = match atlas.retrieve_or_generate_glyph(
-                        GlyphKey::from_glyph(&glyph),
-                        &font_data,
-                        &mut self.msdf_generator,
-                        text.atlas_padding(),
-                        &device,
-                        &queue,
-                        cmd_encoder,
-                    ) {
-                        Ok(glyph) => glyph,
-                        Err(e) => {
-                            //TODO: more sophisticated error handling because this will spam log
-                            log::error!("Error processing glyph: {}", e);
-                            continue;
-                        }
-                    };
+        for pass in Self::passes_mut(&mut self.msdf_pipeline) {
+            let ctx = EncoderContext {
+                atlas,
+                msdf_generator: &mut self.msdf_generator,
+                device,
+                queue,
+                cmd_encoder,
+                font_system,
+            };
+            let builder = pass.effect_builder;
+            pass.encoder.encode(ctx, &self.mesh_encoder, |glyph| {
+                let s = styles.get(&glyph.text_id).copied();
+                let style = s.map(|st| &st.style).unwrap_or(&fallback_style);
+                let gradient_region = s
+                    .and_then(|st| st.gradient_region)
+                    .unwrap_or(glyph.text_rect);
+                builder(style, &glyph, gradient_region)
+            });
+        }
+    }
 
-                    let (msdf_em_size, region, bounds_em) = match cached_glyph {
-                        CachedGlyph::EmptyGlyph => continue,
-                        CachedGlyph::Rasterized { region, bounds_em } => (None, region, bounds_em),
-                        CachedGlyph::DistanceField {
-                            region,
-                            em_size,
-                            bounds_em,
-                        } => (Some(em_size), region, bounds_em),
-                    };
-                    let glyph_size = bounds_em.max - bounds_em.min;
-                    let glyph_w = glyph_size.x * glyph.font_size * text.scale;
-                    let glyph_h = glyph_size.y * glyph.font_size * text.scale;
-                    let (atlas_width, atlas_height, _) = atlas.atlas_size();
+    /// Record draw calls for the prepared frame into `pass`.
+    pub fn render<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, atlas: &'a TextureAtlas) {
+        self.rasterized_pipeline
+            .render(pass, atlas, &self.screen_size_uniform, &self.mesh_encoder);
 
-                    // Convert from font space (Y-up, pen origin) to screen space (Y-down).
-                    let pen_x = text.region.min.x + (glyph.x + glyph.x_offset) * text.scale;
-                    let pen_y = text.region.min.y
-                        + (layout_run.line_y + glyph.y + glyph.y_offset) * text.scale;
-                    let glyph_x = pen_x + bounds_em.min.x * glyph.font_size * text.scale;
-                    let glyph_y = pen_y - bounds_em.max.y * glyph.font_size * text.scale;
-
-                    // For MSDF glyphs, expand the screen rect and UV to include the atlas
-                    // padding so that outer effects (glow, stroke, shadow) have room to render
-                    // beyond the tight glyph outline.
-                    let (rect, uv) = if msdf_em_size.is_some() {
-                        let ppem = atlas.ppem();
-                        let expand_x =
-                            region.padding_x as f32 / ppem * glyph.font_size * text.scale;
-                        let expand_y =
-                            region.padding_y as f32 / ppem * glyph.font_size * text.scale;
-                        (
-                            Rect {
-                                min: glam::vec2(glyph_x - expand_x, glyph_y - expand_y),
-                                max: glam::vec2(
-                                    glyph_x + glyph_w + expand_x,
-                                    glyph_y + glyph_h + expand_y,
-                                ),
-                            },
-                            Rect {
-                                min: glam::vec2(
-                                    region.min_x as f32 / atlas_width as f32,
-                                    region.min_y as f32 / atlas_height as f32,
-                                ),
-                                max: glam::vec2(
-                                    (region.min_x + region.width) as f32 / atlas_width as f32,
-                                    (region.min_y + region.height) as f32 / atlas_height as f32,
-                                ),
-                            },
-                        )
-                    } else {
-                        (
-                            Rect {
-                                min: glam::vec2(glyph_x, glyph_y),
-                                max: glam::vec2(glyph_x + glyph_w, glyph_y + glyph_h),
-                            },
-                            Rect {
-                                min: glam::vec2(
-                                    region.inner_x() as f32 / atlas_width as f32,
-                                    region.inner_y() as f32 / atlas_height as f32,
-                                ),
-                                max: glam::vec2(
-                                    (region.inner_x() + region.inner_width()) as f32
-                                        / atlas_width as f32,
-                                    (region.inner_y() + region.inner_height()) as f32
-                                        / atlas_height as f32,
-                                ),
-                            },
-                        )
-                    };
-
-                    let mut finished_glyph = Glyph {
-                        rect,
-                        uv,
-                        layer: region.layer,
-                        style_override: None,
-                    };
-                    if let Some(map) = &text.per_glyph_effect {
-                        finished_glyph = map(finished_glyph);
-                    }
-
-                    let uvws = [
-                        glam::vec3(
-                            finished_glyph.uv.min.x,
-                            finished_glyph.uv.min.y,
-                            finished_glyph.layer as f32,
-                        ),
-                        glam::vec3(
-                            finished_glyph.uv.min.x,
-                            finished_glyph.uv.max.y,
-                            finished_glyph.layer as f32,
-                        ),
-                        glam::vec3(
-                            finished_glyph.uv.max.x,
-                            finished_glyph.uv.min.y,
-                            finished_glyph.layer as f32,
-                        ),
-                        glam::vec3(
-                            finished_glyph.uv.max.x,
-                            finished_glyph.uv.max.y,
-                            finished_glyph.layer as f32,
-                        ),
-                    ];
-                    let positions = [
-                        glam::vec2(finished_glyph.rect.min.x, finished_glyph.rect.min.y),
-                        glam::vec2(finished_glyph.rect.min.x, finished_glyph.rect.max.y),
-                        glam::vec2(finished_glyph.rect.max.x, finished_glyph.rect.min.y),
-                        glam::vec2(finished_glyph.rect.max.x, finished_glyph.rect.max.y),
-                    ];
-
-                    if let Some(_em_size) = msdf_em_size
-                        && let Some(storage_buf) = self.storage_buf.as_mut()
-                    {
-                        // Cap outer effect radii so they never exceed the atlas padding.
-                        // Radii larger than the padding would try to render in SDF data
-                        // that doesn't exist, producing visual artifacts.
-                        let pixels_per_em = glyph.font_size * text.scale;
-                        let max_outer_radius =
-                            pixels_per_em * region.padding_x as f32 / atlas.ppem();
-
-                        let style_override_owned = finished_glyph.style_override.take();
-                        let (glyph_style_key, style): (TextStyleKey, &TextStyle) = if let Some(so) =
-                            &style_override_owned
-                        {
-                            (
-                                to_style_key(so, self.enabled_features, max_outer_radius),
-                                so,
-                            )
-                        } else {
-                            (
-                                to_style_key(&text.style, self.enabled_features, max_outer_radius),
-                                &text.style,
-                            )
-                        };
-
-                        let existing_index = storage_buf
-                            .index_lookup
-                            .iter()
-                            .find_map(|(key, index)| (key == &glyph_style_key).then_some(*index));
-                        let index = if let Some(index) = existing_index {
-                            index
-                        } else {
-                            write_style_to_buf(
-                                style,
-                                self.enabled_features,
-                                &mut storage_buf.write,
-                                max_outer_radius,
-                            );
-                            storage_buf
-                                .index_lookup
-                                .push((glyph_style_key, storage_buf_index));
-                            storage_buf_index += 1;
-                            storage_buf_index - 1
-                        };
-
-                        if self.enabled_features.gradient_enabled() {
-                            let grad_region = text.gradient_region.unwrap_or(text.region);
-                            let grad_size = glam::vec2(grad_region.width(), grad_region.height());
-                            for (uvw, screen_pos) in std::iter::zip(uvws, positions) {
-                                let gradient_pos = (screen_pos - grad_region.min) / grad_size;
-                                let vertex = VertexDataWithStorageAndGradient {
-                                    uvw,
-                                    screen_pos,
-                                    effect_index: index as u32,
-                                    em_size: pixels_per_em,
-                                    gradient_pos,
-                                };
-                                self.vertex_buf
-                                    .extend(bytemuck::cast_slice::<_, u8>(&[vertex]));
-                            }
-                        } else {
-                            for (uvw, screen_pos) in std::iter::zip(uvws, positions) {
-                                let vertex = VertexDataWithStorage {
-                                    uvw,
-                                    screen_pos,
-                                    effect_index: index as u32,
-                                    em_size: pixels_per_em,
-                                };
-                                self.vertex_buf
-                                    .extend(bytemuck::cast_slice::<_, u8>(&[vertex]));
-                            }
-                        }
-
-                        self.index_buf.extend([
-                            vertex_buf_index,
-                            vertex_buf_index + 1,
-                            vertex_buf_index + 2,
-                            vertex_buf_index + 2,
-                            vertex_buf_index + 1,
-                            vertex_buf_index + 3,
-                        ]);
-                        vertex_buf_index += 4;
-                    } else {
-                        if msdf_em_size.is_some() {
-                            let pixels_per_em = glyph.font_size * text.scale;
-                            for (uvw, screen_pos) in std::iter::zip(uvws, positions) {
-                                let vertex = VertexData {
-                                    uvw,
-                                    screen_pos,
-                                    em_size: pixels_per_em,
-                                };
-                                self.vertex_buf
-                                    .extend(bytemuck::cast_slice::<_, u8>(&[vertex]));
-                            }
-
-                            self.index_buf.extend([
-                                vertex_buf_index,
-                                vertex_buf_index + 1,
-                                vertex_buf_index + 2,
-                                vertex_buf_index + 2,
-                                vertex_buf_index + 1,
-                                vertex_buf_index + 3,
-                            ]);
-                            vertex_buf_index += 4;
-                        } else {
-                            for (uvw, screen_pos) in std::iter::zip(uvws, positions) {
-                                let vertex = VertexDataRasterized { uvw, screen_pos };
-                                self.rasterize_vertex_buf
-                                    .extend(bytemuck::cast_slice::<_, u8>(&[vertex]));
-                            }
-
-                            self.rasterize_index_buf.extend([
-                                rasterized_vertex_buf_index,
-                                rasterized_vertex_buf_index + 1,
-                                rasterized_vertex_buf_index + 2,
-                                rasterized_vertex_buf_index + 2,
-                                rasterized_vertex_buf_index + 1,
-                                rasterized_vertex_buf_index + 3,
-                            ]);
-                            rasterized_vertex_buf_index += 4;
-                        }
-                    }
-                }
+        match self.msdf_pipeline.as_ref() {
+            MsdfPipeline::Single(p) => {
+                p.pipeline.render(
+                    pass,
+                    atlas,
+                    &self.screen_size_uniform,
+                    &self.mesh_encoder,
+                    &p.encoder,
+                );
             }
-        }
-
-        let screen_size = [surface_width as f32, surface_height as f32];
-        queue.write_buffer(&self.uniform_buf, 0, bytemuck::cast_slice(&screen_size));
-
-        self.msdf_index_count = self.index_buf.len() as u32;
-        if !self.vertex_buf.is_empty() {
-            upload_buf(
-                device,
-                queue,
-                &mut self.gpu_vertex_buf,
-                &self.vertex_buf,
-                wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                "klyff msdf vertex buffer",
-            );
-        }
-        if !self.index_buf.is_empty() {
-            let index_bytes = bytemuck::cast_slice::<u16, u8>(&self.index_buf);
-            upload_buf(
-                device,
-                queue,
-                &mut self.gpu_index_buf,
-                index_bytes,
-                wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-                "klyff msdf index buffer",
-            );
-        }
-
-        self.rasterize_index_count = self.rasterize_index_buf.len() as u32;
-        if !self.rasterize_vertex_buf.is_empty() {
-            upload_buf(
-                device,
-                queue,
-                &mut self.gpu_rasterize_vertex_buf,
-                &self.rasterize_vertex_buf,
-                wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                "klyff rasterized vertex buffer",
-            );
-        }
-        if !self.rasterize_index_buf.is_empty() {
-            let index_bytes = bytemuck::cast_slice::<u16, u8>(&self.rasterize_index_buf);
-            upload_buf(
-                device,
-                queue,
-                &mut self.gpu_rasterize_index_buf,
-                index_bytes,
-                wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-                "klyff rasterized index buffer",
-            );
-        }
-
-        // Upload storage buffer for effects.
-        if let Some(storage) = &mut self.storage_buf {
-            if !storage.write.is_empty() {
-                let buffer_grew = storage.buffer.size() < storage.write.len() as u64;
-                if buffer_grew {
-                    storage.buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("klyff glyph effect storage buffer"),
-                        contents: &storage.write,
-                        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                    });
-                } else {
-                    queue.write_buffer(&storage.buffer, 0, &storage.write);
-                }
-                // Recreate bind group when the buffer handle changes, or lazily on first use.
-                if buffer_grew || self.storage_bind_group.is_none() {
-                    self.storage_bind_group =
-                        self.storage_bind_group_layout.as_ref().map(|layout| {
-                            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                                label: Some("klyff storage bind group"),
-                                layout,
-                                entries: &[wgpu::BindGroupEntry {
-                                    binding: 0,
-                                    resource: storage.buffer.as_entire_binding(),
-                                }],
-                            })
-                        });
+            MsdfPipeline::Multi {
+                stencil_setup,
+                fill,
+                stroke_in,
+                glow_in,
+                stroke_out,
+                glow_out,
+                shadow,
+            } => {
+                // Stencil-mask glyph interiors first, then outer-effect passes (they need the
+                // mask to gate), then fill + inner effects on top.
+                for p in [
+                    Some(stencil_setup),
+                    shadow.as_ref(),
+                    glow_out.as_ref(),
+                    stroke_out.as_ref(),
+                    Some(fill),
+                    glow_in.as_ref(),
+                    stroke_in.as_ref(),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    p.pipeline.render(
+                        pass,
+                        atlas,
+                        &self.screen_size_uniform,
+                        &self.mesh_encoder,
+                        &p.encoder,
+                    );
                 }
             }
         }
     }
 
-    /// Render with data provided in [`Self::prepare`].
-    pub fn render(&self, pass: &mut wgpu::RenderPass<'_>, atlas: &TextureAtlas) {
-        if self.msdf_index_count > 0 {
-            pass.set_bind_group(0, atlas.bind_group(), &[]);
-            pass.set_bind_group(1, &self.uniform_bind_group, &[]);
-            if let Some(storage_bg) = &self.storage_bind_group {
-                pass.set_bind_group(2, storage_bg, &[]);
-            }
-            pass.set_vertex_buffer(0, self.gpu_vertex_buf.slice(..));
-            pass.set_index_buffer(self.gpu_index_buf.slice(..), wgpu::IndexFormat::Uint16);
-
-            match &self.pipeline {
-                MsdfRenderingPipelines::SingleDraw(pipeline) => {
-                    pass.set_pipeline(pipeline);
-                    pass.draw_indexed(0..self.msdf_index_count, 0, 0..1);
-                }
-                MsdfRenderingPipelines::StencilMultiDraw {
-                    stencil_setup_pipeline,
-                    fill_pipeline,
-                    stroke_out_pipeline,
-                    outer_effects_pipeline,
-                } => {
-                    if let (Some(stencil_setup), Some(fill)) =
-                        (stencil_setup_pipeline, fill_pipeline)
-                    {
-                        pass.set_pipeline(stencil_setup);
-                        pass.set_stencil_reference(1);
-                        pass.draw_indexed(0..self.msdf_index_count, 0, 0..1);
-
-                        pass.set_pipeline(fill);
-                        pass.set_stencil_reference(0);
-                        pass.draw_indexed(0..self.msdf_index_count, 0, 0..1);
-
-                        if let Some(stroke_out) = stroke_out_pipeline {
-                            pass.set_pipeline(stroke_out);
-                            pass.set_stencil_reference(0);
-                            pass.draw_indexed(0..self.msdf_index_count, 0, 0..1);
-                        }
-
-                        if let Some(outer) = outer_effects_pipeline {
-                            pass.set_pipeline(outer);
-                            pass.set_stencil_reference(0);
-                            pass.draw_indexed(0..self.msdf_index_count, 0, 0..1);
-                        }
-                    }
-                }
-            }
-        }
-
-        if self.rasterize_index_count > 0 {
-            pass.set_pipeline(&self.rasterize_pipeline);
-            pass.set_bind_group(0, atlas.bind_group(), &[]);
-            pass.set_bind_group(1, &self.uniform_bind_group, &[]);
-            pass.set_vertex_buffer(0, self.gpu_rasterize_vertex_buf.slice(..));
-            pass.set_index_buffer(
-                self.gpu_rasterize_index_buf.slice(..),
-                wgpu::IndexFormat::Uint16,
-            );
-            pass.draw_indexed(0..self.rasterize_index_count, 0, 0..1);
+    fn passes_mut(p: &mut MsdfPipeline) -> Vec<&mut MsdfPass> {
+        match p {
+            MsdfPipeline::Single(pass) => vec![pass],
+            MsdfPipeline::Multi {
+                stencil_setup,
+                fill,
+                stroke_in,
+                glow_in,
+                stroke_out,
+                glow_out,
+                shadow,
+            } => [
+                Some(stencil_setup),
+                Some(fill),
+                stroke_in.as_mut(),
+                glow_in.as_mut(),
+                stroke_out.as_mut(),
+                glow_out.as_mut(),
+                shadow.as_mut(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
         }
     }
 }
 
-/// Upload `data` into GPU buffer, creating a new buffer if run out of space.
-fn upload_buf(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    buffer: &mut wgpu::Buffer,
-    data: &[u8],
-    usage: wgpu::BufferUsages,
-    label: &str,
-) {
-    // wgpu requires buffer size and write_buffer data length to be a multiple of
-    // COPY_BUFFER_ALIGNMENT (4 bytes).
-    let padded_len = data
-        .len()
-        .next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT as usize);
-
-    if buffer.size() >= padded_len as u64 {
-        queue.write_buffer(&buffer, 0, data);
-        return;
+fn effect_full(style: &TextStyle, glyph: &DecodedGlyph, gradient_region: Rect) -> GlyphEffect {
+    let em = glyph.em_size.max(1.0);
+    GlyphEffect {
+        render_dist_range: (-em, em),
+        max_alpha_dist_range: (-em, em),
+        color: style.color,
+        gradient: (style.gradient.direction != glam::Vec2::ZERO).then_some(style.gradient),
+        offset: glam::Vec2::ZERO,
+        gradient_region,
     }
+}
 
-    // Allocate a new buffer. Pad with zeros if needed.
-    *buffer = if padded_len == data.len() {
-        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some(label),
-            contents: data,
-            usage,
-        })
-    } else {
-        let mut padded = data.to_vec();
-        padded.resize(padded_len, 0u8);
-        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some(label),
-            contents: &padded,
-            usage,
-        })
-    };
+fn effect_stencil(_style: &TextStyle, glyph: &DecodedGlyph, gradient_region: Rect) -> GlyphEffect {
+    let em = glyph.em_size.max(1.0);
+    GlyphEffect {
+        render_dist_range: (-em, em),
+        max_alpha_dist_range: (-em, em),
+        color: Color::TRANSPARENT,
+        gradient: None,
+        offset: glam::Vec2::ZERO,
+        gradient_region,
+    }
+}
+
+fn effect_fill(style: &TextStyle, glyph: &DecodedGlyph, gradient_region: Rect) -> GlyphEffect {
+    let em = glyph.em_size.max(1.0);
+    GlyphEffect {
+        render_dist_range: (-em, em),
+        max_alpha_dist_range: (-em, em),
+        color: style.color,
+        gradient: (style.gradient.direction != glam::Vec2::ZERO).then_some(style.gradient),
+        offset: glam::Vec2::ZERO,
+        gradient_region,
+    }
+}
+
+fn effect_stroke_in(
+    style: &TextStyle,
+    _glyph: &DecodedGlyph,
+    gradient_region: Rect,
+) -> GlyphEffect {
+    GlyphEffect {
+        render_dist_range: (-style.stroke_in.width, 0.0),
+        max_alpha_dist_range: (0.0, 0.0),
+        color: style.stroke_in.color,
+        gradient: (style.stroke_in.gradient.direction != glam::Vec2::ZERO)
+            .then_some(style.stroke_in.gradient),
+        offset: glam::Vec2::ZERO,
+        gradient_region,
+    }
+}
+
+fn effect_stroke_out(
+    style: &TextStyle,
+    _glyph: &DecodedGlyph,
+    gradient_region: Rect,
+) -> GlyphEffect {
+    GlyphEffect {
+        render_dist_range: (0.0, style.stroke_out.width),
+        max_alpha_dist_range: (0.0, 0.0),
+        color: style.stroke_out.color,
+        gradient: (style.stroke_out.gradient.direction != glam::Vec2::ZERO)
+            .then_some(style.stroke_out.gradient),
+        offset: glam::Vec2::ZERO,
+        gradient_region,
+    }
+}
+
+fn effect_glow_in(style: &TextStyle, _glyph: &DecodedGlyph, gradient_region: Rect) -> GlyphEffect {
+    GlyphEffect {
+        render_dist_range: (-style.glow_in.size, 0.0),
+        max_alpha_dist_range: (-style.glow_in.size * style.glow_in.spread, 0.0),
+        color: style.glow_in.color,
+        gradient: None,
+        offset: glam::Vec2::ZERO,
+        gradient_region,
+    }
+}
+
+fn effect_glow_out(style: &TextStyle, _glyph: &DecodedGlyph, gradient_region: Rect) -> GlyphEffect {
+    GlyphEffect {
+        render_dist_range: (0.0, style.glow_out.size),
+        max_alpha_dist_range: (0.0, style.glow_out.size * style.glow_out.spread),
+        color: style.glow_out.color,
+        gradient: None,
+        offset: glam::Vec2::ZERO,
+        gradient_region,
+    }
+}
+
+fn effect_shadow(style: &TextStyle, _glyph: &DecodedGlyph, gradient_region: Rect) -> GlyphEffect {
+    GlyphEffect {
+        render_dist_range: (0.0, style.shadow.size),
+        max_alpha_dist_range: (0.0, style.shadow.size * style.shadow.spread),
+        color: style.shadow.color,
+        gradient: None,
+        offset: style.shadow.direction,
+        gradient_region,
+    }
 }

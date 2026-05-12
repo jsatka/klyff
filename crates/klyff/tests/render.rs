@@ -2,8 +2,8 @@
 //! no runtime panics occur.
 
 use klyff::{
-    Color, Features, Glow, Gradient, Outline, Rect, Shadow, Text, TextRenderer, TextStyle,
-    TextureAtlasDescriptor,
+    Color, Features, Glow, Gradient, Outline, Rect, Shadow, StyledText, Text, TextRenderer,
+    TextStyle, TextureAtlas, TextureAtlasDescriptor,
 };
 
 // ---------------------------------------------------------------------------
@@ -36,7 +36,7 @@ fn make_font_system() -> klyff::cosmic_text::FontSystem {
     klyff::cosmic_text::FontSystem::new_with_locale_and_db("en-US".to_string(), db)
 }
 
-fn make_text(font_system: &mut klyff::cosmic_text::FontSystem, style: TextStyle) -> Text {
+fn make_text(font_system: &mut klyff::cosmic_text::FontSystem, style: TextStyle) -> StyledText {
     use klyff::cosmic_text::{Attrs, Buffer, Family, Metrics, Shaping};
 
     let metrics = Metrics::new(48.0, 60.0);
@@ -51,15 +51,8 @@ fn make_text(font_system: &mut klyff::cosmic_text::FontSystem, style: TextStyle)
     );
     buffer.shape_until_scroll(font_system, false);
 
-    Text {
-        text_buffer: buffer,
-        region: Rect::from_xywh(0.0, 0.0, WIDTH as f32, HEIGHT as f32),
-        scale: 1.0,
-        style,
-        per_glyph_effect: None,
-        atlas_padding: None,
-        gradient_region: None,
-    }
+    let text = Text::new(0, buffer, Rect::from_xywh(0.0, 0.0, WIDTH as f32, HEIGHT as f32));
+    StyledText::new(text, style)
 }
 
 fn render_frame(
@@ -67,9 +60,10 @@ fn render_frame(
     queue: &wgpu::Queue,
     renderer: &mut TextRenderer,
     font_system: &mut klyff::cosmic_text::FontSystem,
-    text: &Text,
+    text: &StyledText,
     use_stencil: bool,
 ) {
+    let mut atlas = TextureAtlas::new(device, TextureAtlasDescriptor::default());
     let target = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("render target"),
         size: wgpu::Extent3d {
@@ -107,6 +101,7 @@ fn render_frame(
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
 
     renderer.prepare(
+        &mut atlas,
         device,
         queue,
         &mut encoder,
@@ -140,7 +135,7 @@ fn render_frame(
             occlusion_query_set: None,
             timestamp_writes: None,
         });
-        renderer.render(&mut pass);
+        renderer.render(&mut pass, &atlas);
     }
 
     queue.submit(std::iter::once(encoder.finish()));
@@ -156,7 +151,7 @@ fn render_frame(
 
 fn style_for(features: Features) -> TextStyle {
     TextStyle {
-        color: if features.intersects(Features::COLOR | Features::GRADIENT) {
+        color: if features.intersects(Features::GRADIENT) {
             Color::from_rgb(1.0, 0.5, 0.0)
         } else {
             Color::WHITE
@@ -211,12 +206,7 @@ macro_rules! render_test {
             let features = $features;
             let mut font_system = make_font_system();
             let text = make_text(&mut font_system, style_for(features));
-            let mut renderer = TextRenderer::with_features(
-                features,
-                &device,
-                SURFACE_FORMAT,
-                TextureAtlasDescriptor::default(),
-            );
+            let mut renderer = TextRenderer::new(&device, SURFACE_FORMAT);
             render_frame(
                 &device,
                 &queue,
@@ -230,7 +220,6 @@ macro_rules! render_test {
 }
 
 render_test!(render_empty, Features::empty());
-render_test!(render_color, Features::COLOR);
 render_test!(render_gradient, Features::GRADIENT);
 render_test!(render_stroke_out, Features::STROKE_OUT);
 render_test!(
@@ -261,12 +250,13 @@ macro_rules! stencil_render_test {
             let features = $features;
             let mut font_system = make_font_system();
             let text = make_text(&mut font_system, style_for(features));
-            let mut renderer = TextRenderer::with_stencil_and_features(
-                features,
-                &device,
-                SURFACE_FORMAT,
-                TextureAtlasDescriptor::default(),
-            );
+            let mut renderer =
+                TextRenderer::with_multipass_styling(
+                    features,
+                    &device,
+                    SURFACE_FORMAT,
+                    wgpu::TextureFormat::Stencil8,
+                );
             render_frame(
                 &device,
                 &queue,
@@ -279,13 +269,7 @@ macro_rules! stencil_render_test {
     };
 }
 
-stencil_render_test!(
-    render_stroke_out_stencil,
-    Features::STROKE_OUT | Features::COLOR
-);
-stencil_render_test!(
-    render_glow_out_stencil,
-    Features::GLOW_OUT | Features::COLOR
-);
-stencil_render_test!(render_shadow_stencil, Features::SHADOW | Features::COLOR);
+stencil_render_test!(render_stroke_out_stencil, Features::STROKE_OUT);
+stencil_render_test!(render_glow_out_stencil, Features::GLOW_OUT);
+stencil_render_test!(render_shadow_stencil, Features::SHADOW);
 stencil_render_test!(render_all_stencil, Features::all());

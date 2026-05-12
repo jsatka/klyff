@@ -1,49 +1,8 @@
 mod style;
-pub use style::{Glow, Gradient, Outline, Shadow};
+mod text;
 
-pub struct Text {
-    pub text_buffer: cosmic_text::Buffer,
-    pub region: Rect,
-    pub scale: f32,
-    pub style: TextStyle,
-    pub per_glyph_effect: Option<GlyphMap>,
-    /// Screen-space rectangle used to normalise gradient positions.  Vertex positions are mapped
-    /// so that the rect's top-left corner is `(0, 0)` and its bottom-right corner is `(1, 1)`.
-    ///
-    /// When `None`, `region` is used instead.  Set this explicitly when multiple `Text` objects
-    /// should share a single gradient that spans all of them.
-    pub gradient_region: Option<Rect>,
-}
-
-impl Text {
-    pub(crate) fn atlas_padding(&self) -> Option<(usize, usize)> {
-        todo!()
-    }
-}
-
-pub struct TextStyle {
-    pub color: Color,
-    pub gradient: Gradient,
-    pub stroke_out: Outline,
-    pub stroke_in: Outline,
-    pub glow_out: Glow,
-    pub glow_in: Glow,
-    pub shadow: Shadow,
-}
-
-impl Default for TextStyle {
-    fn default() -> Self {
-        Self {
-            color: Color::WHITE,
-            gradient: Gradient::default(),
-            stroke_out: Outline::default(),
-            stroke_in: Outline::default(),
-            glow_out: Glow::default(),
-            glow_in: Glow::default(),
-            shadow: Shadow::default(),
-        }
-    }
-}
+pub use style::{Glow, Gradient, Outline, Shadow, StyledText, TextStyle};
+pub use text::Text;
 
 pub struct Glyph {
     pub rect: Rect,
@@ -52,9 +11,7 @@ pub struct Glyph {
     pub style_override: Option<TextStyle>,
 }
 
-pub type GlyphMap = Box<dyn Fn(Glyph) -> Glyph>;
-
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
     pub min: glam::Vec2,
     pub max: glam::Vec2,
@@ -129,14 +86,6 @@ impl Color {
 
 #[derive(bytemuck::Pod, bytemuck::Zeroable, Clone, Copy)]
 #[repr(C)]
-pub(crate) struct VertexData {
-    pub uvw: glam::Vec3,
-    pub screen_pos: glam::Vec2,
-    pub em_size: f32,
-}
-
-#[derive(bytemuck::Pod, bytemuck::Zeroable, Clone, Copy)]
-#[repr(C)]
 pub(crate) struct VertexDataRasterized {
     pub uvw: glam::Vec3,
     pub screen_pos: glam::Vec2,
@@ -144,19 +93,31 @@ pub(crate) struct VertexDataRasterized {
 
 #[derive(bytemuck::Pod, bytemuck::Zeroable, Clone, Copy)]
 #[repr(C)]
-pub(crate) struct VertexDataWithStorage {
+pub(crate) struct VertexDataMsdf {
     pub uvw: glam::Vec3,
     pub screen_pos: glam::Vec2,
     pub em_size: f32,
-    pub effect_index: u32,
 }
 
+/// Per-vertex attributes emitted by an [`EffectEncoder`]: storage-buffer index of the effect
+/// applied to this vertex and the normalised gradient position.
 #[derive(bytemuck::Pod, bytemuck::Zeroable, Clone, Copy)]
 #[repr(C)]
-pub(crate) struct VertexDataWithStorageAndGradient {
-    pub uvw: glam::Vec3,
-    pub screen_pos: glam::Vec2,
-    pub em_size: f32,
+pub(crate) struct EffectVertex {
     pub effect_index: u32,
     pub gradient_pos: glam::Vec2,
+}
+
+// fixme: All fields are pub(crate) and must be accessed by getter functions (we don't allow user
+// to muate this struct)
+/// A glyph that has been placed during [`MeshEncoder::encode`] and is available for
+/// [`EffectEncoder`]s to iterate over in a second pass.
+#[derive(Clone, Copy)]
+pub struct DecodedGlyph {
+    pub em_size: f32,
+    pub text_id: u64,
+    pub glyph_index_in_text: usize,
+    pub total_glyphs_in_text: usize,
+    pub glyph_rect: Rect,
+    pub text_rect: Rect,
 }
