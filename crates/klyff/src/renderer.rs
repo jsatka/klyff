@@ -40,6 +40,7 @@ pub struct TextRenderer {
     msdf_pipeline: Box<MsdfPipeline>,
     rasterized_pipeline: RasterizedTextPipeline,
     screen_size_uniform: ScreenSizeUniform,
+    styles_scratch: HashMap<u64, (TextStyle, Option<Rect>)>,
 }
 
 impl TextRenderer {
@@ -81,6 +82,7 @@ impl TextRenderer {
             })),
             rasterized_pipeline,
             screen_size_uniform: ScreenSizeUniform::new(device),
+            styles_scratch: HashMap::new(),
         }
     }
 
@@ -154,6 +156,7 @@ impl TextRenderer {
             msdf_pipeline: Box::new(multi),
             rasterized_pipeline,
             screen_size_uniform: ScreenSizeUniform::new(device),
+            styles_scratch: HashMap::new(),
         }
     }
 
@@ -168,9 +171,8 @@ impl TextRenderer {
         surface_size: (u32, u32),
         styled_texts: impl IntoIterator<Item = &'a StyledText>,
     ) {
-        let styled: Vec<&StyledText> = styled_texts.into_iter().collect();
-        let styles: HashMap<u64, &StyledText> =
-            styled.iter().copied().map(|s| (s.text.id, s)).collect();
+        self.styles_scratch.clear();
+        let styles_scratch = &mut self.styles_scratch;
 
         {
             let ctx = EncoderContext {
@@ -181,33 +183,41 @@ impl TextRenderer {
                 cmd_encoder,
                 font_system,
             };
-            self.mesh_encoder
-                .encode(ctx, styled.into_iter().map(|x| &x.text));
+            self.mesh_encoder.encode(
+                ctx,
+                styled_texts.into_iter().map(|x| {
+                    styles_scratch
+                        .entry(x.text.id)
+                        .or_insert((x.style, x.gradient_region));
+                    &x.text
+                }),
+            );
         }
         self.screen_size_uniform
             .encode(queue, surface_size.0, surface_size.1);
 
         let fallback_style = TextStyle::default();
+        let styles_scratch = &self.styles_scratch;
+        let mesh_encoder = &self.mesh_encoder;
+        let msdf_generator = &mut self.msdf_generator;
 
-        for pass in Self::passes_mut(&mut self.msdf_pipeline) {
+        Self::passes_mut(&mut self.msdf_pipeline, |pass| {
             let ctx = EncoderContext {
                 atlas,
-                msdf_generator: &mut self.msdf_generator,
+                msdf_generator,
                 device,
                 queue,
                 cmd_encoder,
                 font_system,
             };
             let builder = pass.effect_builder;
-            pass.encoder.encode(ctx, &self.mesh_encoder, |glyph| {
-                let s = styles.get(&glyph.text_id).copied();
-                let style = s.map(|st| &st.style).unwrap_or(&fallback_style);
-                let gradient_region = s
-                    .and_then(|st| st.gradient_region)
-                    .unwrap_or(glyph.text_rect);
+            pass.encoder.encode(ctx, mesh_encoder, |glyph| {
+                let s = styles_scratch.get(&glyph.text_id);
+                let style = s.map(|s| &s.0).unwrap_or(&fallback_style);
+                let gradient_region = s.and_then(|st| st.1).unwrap_or(glyph.text_rect);
                 builder(style, &glyph, gradient_region)
             });
-        }
+        });
     }
 
     /// Record draw calls for the prepared frame into `pass`.
@@ -260,9 +270,9 @@ impl TextRenderer {
         }
     }
 
-    fn passes_mut(p: &mut MsdfPipeline) -> Vec<&mut MsdfPass> {
+    fn passes_mut(p: &mut MsdfPipeline, mut f: impl FnMut(&mut MsdfPass)) {
         match p {
-            MsdfPipeline::Single(pass) => vec![pass],
+            MsdfPipeline::Single(pass) => f(pass),
             MsdfPipeline::Multi {
                 stencil_setup,
                 fill,
@@ -271,18 +281,15 @@ impl TextRenderer {
                 stroke_out,
                 glow_out,
                 shadow,
-            } => [
-                Some(stencil_setup),
-                Some(fill),
-                stroke_in.as_mut(),
-                glow_in.as_mut(),
-                stroke_out.as_mut(),
-                glow_out.as_mut(),
-                shadow.as_mut(),
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
+            } => {
+                f(stencil_setup);
+                f(fill);
+                if let Some(p) = stroke_in  { f(p); }
+                if let Some(p) = glow_in    { f(p); }
+                if let Some(p) = stroke_out { f(p); }
+                if let Some(p) = glow_out   { f(p); }
+                if let Some(p) = shadow     { f(p); }
+            }
         }
     }
 }

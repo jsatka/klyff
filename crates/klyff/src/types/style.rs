@@ -73,6 +73,7 @@ impl From<Text> for StyledText {
 
 // fixme: All fields are non-public and must be mutated by accessor functions
 // fixme: builder style api constructor.
+#[derive(Clone, Copy)]
 pub struct TextStyle {
     pub color: Color,
     pub gradient: Gradient,
@@ -82,13 +83,6 @@ pub struct TextStyle {
     pub glow_in: Glow,
     pub shadow: Shadow,
 }
-impl TextStyle {
-    /// Rescale 
-    pub(crate) fn rescale_dist_for_shader(&self) -> &TextStyle {
-        todo!()
-    }
-}
-
 impl Default for TextStyle {
     fn default() -> Self {
         Self {
