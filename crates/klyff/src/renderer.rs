@@ -287,11 +287,15 @@ impl TextRenderer {
     }
 }
 
+// Width of the AA transition at a hard edge, in screen-space distance units (pixels).
+const AA: f32 = 1.0;
+
+// Single-pass: full glyph body with AA edge at dist=0.
 fn effect_full(style: &TextStyle, glyph: &DecodedGlyph, gradient_region: Rect) -> GlyphEffect {
     let em = glyph.em_size.max(1.0);
     GlyphEffect {
-        render_dist_range: (-em, em),
-        max_alpha_dist_range: (-em, em),
+        render_dist_range: (-AA, em),
+        max_alpha_dist_range: (0.0, em),
         color: style.color,
         gradient: (style.gradient.direction != glam::Vec2::ZERO).then_some(style.gradient),
         offset: glam::Vec2::ZERO,
@@ -299,11 +303,12 @@ fn effect_full(style: &TextStyle, glyph: &DecodedGlyph, gradient_region: Rect) -
     }
 }
 
+// Stencil-setup pass: mark the glyph interior (dist > 0). Colour is unused.
 fn effect_stencil(_style: &TextStyle, glyph: &DecodedGlyph, gradient_region: Rect) -> GlyphEffect {
     let em = glyph.em_size.max(1.0);
     GlyphEffect {
-        render_dist_range: (-em, em),
-        max_alpha_dist_range: (-em, em),
+        render_dist_range: (0.0, em),
+        max_alpha_dist_range: (0.0, em),
         color: Color::TRANSPARENT,
         gradient: None,
         offset: glam::Vec2::ZERO,
@@ -311,11 +316,12 @@ fn effect_stencil(_style: &TextStyle, glyph: &DecodedGlyph, gradient_region: Rec
     }
 }
 
+// Fill pass: glyph body with AA edge, gated by stencil to the interior.
 fn effect_fill(style: &TextStyle, glyph: &DecodedGlyph, gradient_region: Rect) -> GlyphEffect {
     let em = glyph.em_size.max(1.0);
     GlyphEffect {
-        render_dist_range: (-em, em),
-        max_alpha_dist_range: (-em, em),
+        render_dist_range: (-AA, em),
+        max_alpha_dist_range: (0.0, em),
         color: style.color,
         gradient: (style.gradient.direction != glam::Vec2::ZERO).then_some(style.gradient),
         offset: glam::Vec2::ZERO,
@@ -328,9 +334,10 @@ fn effect_stroke_in(
     _glyph: &DecodedGlyph,
     gradient_region: Rect,
 ) -> GlyphEffect {
+    let w = style.stroke_in.width;
     GlyphEffect {
-        render_dist_range: (-style.stroke_in.width, 0.0),
-        max_alpha_dist_range: (0.0, 0.0),
+        render_dist_range: (0.0, w),
+        max_alpha_dist_range: (0.0, (w - AA).max(0.0)),
         color: style.stroke_in.color,
         gradient: (style.stroke_in.gradient.direction != glam::Vec2::ZERO)
             .then_some(style.stroke_in.gradient),
@@ -344,9 +351,10 @@ fn effect_stroke_out(
     _glyph: &DecodedGlyph,
     gradient_region: Rect,
 ) -> GlyphEffect {
+    let w = style.stroke_out.width;
     GlyphEffect {
-        render_dist_range: (0.0, style.stroke_out.width),
-        max_alpha_dist_range: (0.0, 0.0),
+        render_dist_range: (-w, 0.0),
+        max_alpha_dist_range: ((-w + AA).min(0.0), 0.0),
         color: style.stroke_out.color,
         gradient: (style.stroke_out.gradient.direction != glam::Vec2::ZERO)
             .then_some(style.stroke_out.gradient),
@@ -356,9 +364,11 @@ fn effect_stroke_out(
 }
 
 fn effect_glow_in(style: &TextStyle, _glyph: &DecodedGlyph, gradient_region: Rect) -> GlyphEffect {
+    let s = style.glow_in.size;
+    let p = style.glow_in.spread;
     GlyphEffect {
-        render_dist_range: (-style.glow_in.size, 0.0),
-        max_alpha_dist_range: (-style.glow_in.size * style.glow_in.spread, 0.0),
+        render_dist_range: (0.0, s),
+        max_alpha_dist_range: (0.0, (s * p).min((s - AA).max(0.0))),
         color: style.glow_in.color,
         gradient: None,
         offset: glam::Vec2::ZERO,
@@ -367,9 +377,11 @@ fn effect_glow_in(style: &TextStyle, _glyph: &DecodedGlyph, gradient_region: Rec
 }
 
 fn effect_glow_out(style: &TextStyle, _glyph: &DecodedGlyph, gradient_region: Rect) -> GlyphEffect {
+    let s = style.glow_out.size;
+    let p = style.glow_out.spread;
     GlyphEffect {
-        render_dist_range: (0.0, style.glow_out.size),
-        max_alpha_dist_range: (0.0, style.glow_out.size * style.glow_out.spread),
+        render_dist_range: (-s, 0.0),
+        max_alpha_dist_range: ((-s * p).max((-s + AA).min(0.0)), 0.0),
         color: style.glow_out.color,
         gradient: None,
         offset: glam::Vec2::ZERO,
@@ -378,9 +390,11 @@ fn effect_glow_out(style: &TextStyle, _glyph: &DecodedGlyph, gradient_region: Re
 }
 
 fn effect_shadow(style: &TextStyle, _glyph: &DecodedGlyph, gradient_region: Rect) -> GlyphEffect {
+    let s = style.shadow.size;
+    let p = style.shadow.spread;
     GlyphEffect {
-        render_dist_range: (0.0, style.shadow.size),
-        max_alpha_dist_range: (0.0, style.shadow.size * style.shadow.spread),
+        render_dist_range: (-s, 0.0),
+        max_alpha_dist_range: ((-s * p).max((-s + AA).min(0.0)), 0.0),
         color: style.shadow.color,
         gradient: None,
         offset: style.shadow.direction,

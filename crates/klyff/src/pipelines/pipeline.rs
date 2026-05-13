@@ -133,19 +133,24 @@ impl MsdfTextPipeline {
     ) -> Self {
         fn depth_stencil(
             format: wgpu::TextureFormat,
-            cmp: wgpu::CompareFunction,
-            op: wgpu::StencilOperation,
+            stencil_cmp: wgpu::CompareFunction,
+            stencil_op: wgpu::StencilOperation,
         ) -> wgpu::DepthStencilState {
+            let has_depth = format.has_depth_aspect();
             wgpu::DepthStencilState {
                 format,
-                depth_write_enabled: true,
-                depth_compare: cmp,
+                depth_write_enabled: has_depth,
+                depth_compare: if has_depth {
+                    wgpu::CompareFunction::Always
+                } else {
+                    wgpu::CompareFunction::Always
+                },
                 stencil: wgpu::StencilState {
                     front: wgpu::StencilFaceState {
-                        compare: cmp,
+                        compare: stencil_cmp,
                         fail_op: wgpu::StencilOperation::Keep,
                         depth_fail_op: wgpu::StencilOperation::Keep,
-                        pass_op: op,
+                        pass_op: stencil_op,
                     },
                     back: wgpu::StencilFaceState {
                         compare: wgpu::CompareFunction::Never,
@@ -274,6 +279,7 @@ impl MsdfTextPipeline {
         pass.set_bind_group(1, uniform.uniform_bind_group(), &[]);
         pass.set_bind_group(2, effect.bind_group(), &[]);
         pass.set_vertex_buffer(0, mesh.msdf_vertex_buffer().slice(..));
+        pass.set_vertex_buffer(1, effect.index_of_glyph_buffer().slice(..));
         pass.set_index_buffer(
             mesh.msdf_index_buffer().slice(..),
             wgpu::IndexFormat::Uint16,
