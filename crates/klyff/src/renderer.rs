@@ -244,10 +244,22 @@ impl TextRenderer {
                 glow_out,
                 shadow,
             } => {
-                // Stencil-mask glyph interiors first, then outer-effect passes (they need the
-                // mask to gate), then fill + inner effects on top.
+                // StencilSetup writes 1 into the glyph interior so subsequent passes can gate on it.
+                // reference=1 → Replace stores 1 where glyph body pixels pass the Always test.
+                pass.set_stencil_reference(1);
+                stencil_setup.pipeline.render(
+                    pass,
+                    atlas,
+                    &self.screen_size_uniform,
+                    &self.mesh_encoder,
+                    &stencil_setup.encoder,
+                );
+
+                // All remaining passes use reference=0.
+                // - Outer passes (Equal compare): pass where stencil==0 (outside glyph).
+                // - Fill/inner passes (Less compare): pass where 0 < stencil, i.e., stencil==1 (inside glyph).
+                pass.set_stencil_reference(0);
                 for p in [
-                    Some(stencil_setup),
                     shadow.as_ref(),
                     glow_out.as_ref(),
                     stroke_out.as_ref(),
@@ -284,11 +296,21 @@ impl TextRenderer {
             } => {
                 f(stencil_setup);
                 f(fill);
-                if let Some(p) = stroke_in  { f(p); }
-                if let Some(p) = glow_in    { f(p); }
-                if let Some(p) = stroke_out { f(p); }
-                if let Some(p) = glow_out   { f(p); }
-                if let Some(p) = shadow     { f(p); }
+                if let Some(p) = stroke_in {
+                    f(p);
+                }
+                if let Some(p) = glow_in {
+                    f(p);
+                }
+                if let Some(p) = stroke_out {
+                    f(p);
+                }
+                if let Some(p) = glow_out {
+                    f(p);
+                }
+                if let Some(p) = shadow {
+                    f(p);
+                }
             }
         }
     }
@@ -343,7 +365,7 @@ fn effect_stroke_in(
 ) -> GlyphEffect {
     let w = style.stroke_in.width;
     GlyphEffect {
-        render_dist_range: (0.0, w),
+        render_dist_range: (-AA, w),
         max_alpha_dist_range: (0.0, (w - AA).max(0.0)),
         color: style.stroke_in.color,
         gradient: (style.stroke_in.gradient.direction != glam::Vec2::ZERO)
@@ -373,9 +395,12 @@ fn effect_stroke_out(
 fn effect_glow_in(style: &TextStyle, _glyph: &DecodedGlyph, gradient_region: Rect) -> GlyphEffect {
     let s = style.glow_in.size;
     let p = style.glow_in.spread;
+    // Start the glow at the inner stroke's inner edge (shift inward by stroke_in.width)
+    // so the glow doesn't render underneath the inner stroke.
+    let shift = style.stroke_in.width;
     GlyphEffect {
-        render_dist_range: (0.0, s),
-        max_alpha_dist_range: (0.0, (s * p).min((s - AA).max(0.0))),
+        render_dist_range: (-AA + shift, s + shift),
+        max_alpha_dist_range: (shift, (s * p).min((s - AA).max(0.0)) + shift),
         color: style.glow_in.color,
         gradient: None,
         offset: glam::Vec2::ZERO,
@@ -386,9 +411,12 @@ fn effect_glow_in(style: &TextStyle, _glyph: &DecodedGlyph, gradient_region: Rec
 fn effect_glow_out(style: &TextStyle, _glyph: &DecodedGlyph, gradient_region: Rect) -> GlyphEffect {
     let s = style.glow_out.size;
     let p = style.glow_out.spread;
+    // Start the glow at the outer stroke's outer edge (shift outward by stroke_out.width)
+    // so the glow doesn't render underneath the outer stroke.
+    let shift = -style.stroke_out.width;
     GlyphEffect {
-        render_dist_range: (-s, 0.0),
-        max_alpha_dist_range: ((-s * p).max((-s + AA).min(0.0)), 0.0),
+        render_dist_range: (-s + shift, shift),
+        max_alpha_dist_range: ((-s * p).max((-s + AA).min(0.0)) + shift, shift),
         color: style.glow_out.color,
         gradient: None,
         offset: glam::Vec2::ZERO,
@@ -396,12 +424,15 @@ fn effect_glow_out(style: &TextStyle, _glyph: &DecodedGlyph, gradient_region: Re
     }
 }
 
-fn effect_shadow(style: &TextStyle, _glyph: &DecodedGlyph, gradient_region: Rect) -> GlyphEffect {
+fn effect_shadow(style: &TextStyle, glyph: &DecodedGlyph, gradient_region: Rect) -> GlyphEffect {
     let s = style.shadow.size;
     let p = style.shadow.spread;
+    // Extend max-alpha all the way through the glyph interior so the shadow is a
+    // solid silhouette, not a hollow ring around the offset glyph edge.
+    let em = glyph.em_size.max(1.0);
     GlyphEffect {
-        render_dist_range: (-s, 0.0),
-        max_alpha_dist_range: ((-s * p).max((-s + AA).min(0.0)), 0.0),
+        render_dist_range: (-s, em),
+        max_alpha_dist_range: ((-s * p).max((-s + AA).min(0.0)), em),
         color: style.shadow.color,
         gradient: None,
         offset: style.shadow.direction,

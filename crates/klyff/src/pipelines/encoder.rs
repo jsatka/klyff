@@ -59,10 +59,11 @@ impl ScreenSizeUniform {
     }
 
     pub fn encode(&self, queue: &wgpu::Queue, surface_width: u32, surface_height: u32) {
+        // Shader-side `screen_size` is `vec2f`, not `vec2u` — cast before writing.
         queue.write_buffer(
             &self.uniform_buf,
             0,
-            bytemuck::cast_slice(&[surface_width, surface_height]),
+            bytemuck::cast_slice(&[surface_width as f32, surface_height as f32]),
         );
     }
 }

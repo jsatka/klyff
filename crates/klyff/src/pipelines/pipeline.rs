@@ -110,7 +110,7 @@ pub enum BuiltinMsdfPipelineType {
     StencilSetup,
     /// Multi-pass: fill + inner effects. Passes where `stencil < 1`.
     Fill,
-    /// Multi-pass: outer stroke. Passes where `stencil == 1`, increments stencil.
+    /// Multi-pass: outer stroke. Passes where `stencil == 0` (outside glyph), increments stencil.
     StrokeOut,
     /// Multi-pass: outer glow. Passes where `stencil == 1` (after StrokeOut may have
     /// incremented), does not modify stencil.
@@ -230,7 +230,14 @@ impl MsdfTextPipeline {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fs_main"),
+                entry_point: Some(match ty {
+                    BuiltinMsdfPipelineType::SinglePass => "fs_main",
+                    BuiltinMsdfPipelineType::StencilSetup => "fs_stencil_pass",
+                    BuiltinMsdfPipelineType::Fill => "fs_discarding",
+                    BuiltinMsdfPipelineType::StrokeOut => "fs_discarding",
+                    BuiltinMsdfPipelineType::OuterGlow => "fs_main",
+                    BuiltinMsdfPipelineType::Shadow => "fs_main",
+                }),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: input.surface_format,
                     blend: Some(wgpu::BlendState::ALPHA_BLENDING),

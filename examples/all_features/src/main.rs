@@ -262,7 +262,7 @@ fn build_text(
     buffer.set_size(font_system, Some(width), Some(height));
     buffer.set_text(
         font_system,
-        "kl   k  lkl",
+        "klyff text rendering",
         &Attrs::new().family(Family::SansSerif),
         Shaping::Advanced,
         None,
@@ -305,14 +305,14 @@ fn build_text(
         // Warm inner glow.
         glow_in: klyff::Glow {
             color: klyff::Color::from_rgba(0.0, 0.8, 0.0, 0.6),
-            size: 0.5,
+            size: 3.0,
             spread: 0.0,
         },
         // Soft drop shadow offset down-right.
         shadow: klyff::Shadow {
-            color: klyff::Color::from_rgba(0.0, 0.0, 0.0, 0.7),
+            color: klyff::Color::from_rgba(0.0, 0.0, 0.0, 0.0),
             direction: glam::vec2(3.0, 3.0),
-            size: 1.0,
+            size: 0.0,
             spread: 0.0,
         },
     };

@@ -1,22 +1,3 @@
-// Signed-distance convention dist > 0 -> inside, dist < 0 -> outside.
-//
-//   Pass          render_dist_range   max_alpha_dist_range   notes
-//   ──────────    ─────────────────   ────────────────────   ─────
-//   stencil       (0,  inf)           (0, inf)               inside only; colour unused
-//   fill          (−eps, +eps)        (−eps, +eps)           AA at dist=0 (the glyph edge)
-//   stroke_in     (0,   W)            (0,  W-eps)            inner stroke, W = stroke width
-//   stroke_out    (-W,  0)            (-W+eps, 0)            outer stroke
-//   glow_in       (0,   S)            (0, min(S*p, S-eps))   inner glow, S=size, p=spread
-//   glow_out      (-S,  0)            (max(-S*p,-S+eps), 0)  outer glow
-//   shadow        (-S,  0)            (max(-S*p,-S+eps), 0)  like glow_out but with offset
-//
-// Note: eps = AA range. Refer to old dist_to_cov implementation below
-// Convert sdf distance (0-1) to anti-aliased coverage (0-1).
-// fn dist_to_cov(dist: f32, em_size: f32) -> f32 {
-//     let w = clamp(dist / (em_size * 0.006), -1.0, 1.0);
-//     return (w + 1.0) / 2.0;
-// }
-
 struct VertexInput {
     // Mesh-encoder buffer (slot 0)
     @location(0) uvw: vec3f,
@@ -109,7 +90,7 @@ fn effect_color(effect: Effect, gradient_pos: vec2f) -> vec4f {
 }
 
 @fragment
-fn fs_main(in: VertexOutput) -> @location(0) vec4f { 
+fn fs_main(in: VertexOutput) -> @location(0) vec4f {
     let effect = effects[in.effect_index];
 
     let s = sample_atlas(in.uvw);
@@ -138,8 +119,10 @@ fn fs_discarding(in: VertexOutput) -> @location(0) vec4f {
 @fragment
 fn fs_stencil_pass(in: VertexOutput) -> @location(0) vec4f {
     let effect = effects[in.effect_index];
-
     let s = sample_atlas(in.uvw);
-    if s.a < 0.5 { discard; }
+    let msdf = median(s.r, s.g, s.b);
+    let dist = color_to_dist(msdf, in.em_size);
+    let alpha = msdf_coverage(dist, effect, in.em_size);
+    if alpha <= 0.0 { discard; }
     return vec4f(0.0);
 }

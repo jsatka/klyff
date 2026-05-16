@@ -410,10 +410,15 @@ impl TextureAtlas {
         (width, height): (usize, usize),
         (padding_x, padding_y): (usize, usize),
     ) -> Option<(AtlasRegion, etagere::AllocId)> {
+        // Reserve a gutter of unwritten texels around each allocation so linear
+        // sampling at a glyph's UV edge never reaches a neighbour. The region we
+        // record (and that UVs are built from) covers only the inner `width`/`height`.
+        let alloc_w = width + super::ATLAS_GUTTER;
+        let alloc_h = height + super::ATLAS_GUTTER;
         loop {
             for (layer, allocator) in self.allocators.iter_mut().enumerate() {
                 if let Some(allocation) =
-                    allocator.allocate(etagere::size2(width as i32, height as i32))
+                    allocator.allocate(etagere::size2(alloc_w as i32, alloc_h as i32))
                 {
                     return Some((
                         AtlasRegion {
