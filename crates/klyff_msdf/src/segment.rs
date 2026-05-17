@@ -284,7 +284,9 @@ impl<'a> SegmentCollector<'a> {
 pub(crate) fn cycle_color(color: &mut SegmentColor) {
     *color = match color {
         SegmentColor::RedGreen => SegmentColor::GreenBlue,
-        _ => SegmentColor::RedGreen,
+        SegmentColor::GreenBlue => SegmentColor::BlueRed,
+        SegmentColor::BlueRed => SegmentColor::RedGreen,
+        SegmentColor::White => SegmentColor::RedGreen,
     }
 }
 

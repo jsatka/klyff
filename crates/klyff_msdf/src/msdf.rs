@@ -103,7 +103,7 @@ pub(crate) fn collision_correct(colors: &mut [u8], width: usize, height: usize, 
     fn sharp_jump(a: u8, b: u8) -> u8 {
         let min = a.min(b);
         let max = a.max(b);
-        let is_sharp = max > 127 && min <= 127 && (max - min) > SHARP_JUMP_THRESHOLD;
+        let is_sharp = (max - min) > SHARP_JUMP_THRESHOLD;
         if is_sharp { 1 } else { 0 }
     }
 
@@ -114,7 +114,7 @@ pub(crate) fn collision_correct(colors: &mut [u8], width: usize, height: usize, 
         let sharp_jump_count_x = sharp_jump(colors[this], colors[offsetx])
             + sharp_jump(colors[this + 1], colors[offsetx + 1])
             + sharp_jump(colors[this + 2], colors[offsetx + 2]);
-        if sharp_jump_count_x >= 2 {
+        if sharp_jump_count_x >= 1 {
             let median = median(colors[this], colors[this + 1], colors[this + 2]);
             colors[this] = median;
             colors[this + 1] = median;
@@ -128,7 +128,7 @@ pub(crate) fn collision_correct(colors: &mut [u8], width: usize, height: usize, 
         let sharp_jump_count_y = sharp_jump(colors[this], colors[offsety])
             + sharp_jump(colors[this + 1], colors[offsety + 1])
             + sharp_jump(colors[this + 2], colors[offsety + 2]);
-        if sharp_jump_count_y >= 2 {
+        if sharp_jump_count_y >= 1 {
             let median = median(colors[this], colors[this + 1], colors[this + 2]);
             colors[this] = median;
             colors[this + 1] = median;
