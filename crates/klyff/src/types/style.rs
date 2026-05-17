@@ -102,6 +102,7 @@ pub struct Outline {
     pub color: Color,
     pub gradient: Gradient,
     pub width: f32,
+    pub roundness: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -109,6 +110,7 @@ pub struct Glow {
     pub color: Color,
     pub spread: f32,
     pub size: f32,
+    pub roundness: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -117,6 +119,7 @@ pub struct Shadow {
     pub direction: glam::Vec2,
     pub spread: f32,
     pub size: f32,
+    pub roundness: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -134,7 +137,9 @@ pub struct Gradient {
 /// its own default.
 fn style_padding(style: &TextStyle) -> Option<(usize, usize)> {
     let shadow_extent = style.shadow.size + style.shadow.direction.length();
-    let outer = style.stroke_out.width
+    let outer = style
+        .stroke_out
+        .width
         .max(style.glow_out.size)
         .max(shadow_extent)
         .max(0.0);

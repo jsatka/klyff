@@ -386,6 +386,7 @@ pub struct GlyphEffect {
     pub gradient: Option<Gradient>,
     pub offset: glam::Vec2,
     pub gradient_region: Rect,
+    pub roundness: f32,
 }
 
 /// GPU-layout of [`GlyphEffect`]. Matches the `Effect` struct in `msdf.wgsl`
@@ -398,6 +399,7 @@ struct GlyphEffectGpu {
     render_dist_range: [f32; 2],
     max_alpha_dist_range: [f32; 2],
     offset: [f32; 2],
+    roundness: f32,
 }
 
 impl GlyphEffectGpu {
@@ -413,6 +415,7 @@ impl GlyphEffectGpu {
             render_dist_range: [e.render_dist_range.0, e.render_dist_range.1],
             max_alpha_dist_range: [e.max_alpha_dist_range.0, e.max_alpha_dist_range.1],
             offset: e.offset.to_array(),
+            roundness: e.roundness,
         }
     }
 }

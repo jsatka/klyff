@@ -289,24 +289,28 @@ fn build_text(
                 direction: glam::vec2(0.0, 1.0),
             },
             width: 3.0,
+            roundness: 0.5,
         },
         // Thin dark inner stroke for crispness.
         stroke_in: klyff::Outline {
             color: klyff::Color::from_rgb(0.1, 0.05, 0.0),
             gradient: klyff::Gradient::default(),
             width: 1.0,
+            roundness: 0.5,
         },
         // Soft cyan outer glow.
         glow_out: klyff::Glow {
             color: klyff::Color::from_rgba(0.0, 0.8, 1.0, 0.6),
             size: 3.0,
             spread: 0.0,
+            roundness: 0.5,
         },
         // Warm inner glow.
         glow_in: klyff::Glow {
             color: klyff::Color::from_rgba(0.0, 0.8, 0.0, 0.6),
             size: 3.0,
             spread: 0.0,
+            roundness: 0.5,
         },
         // Soft drop shadow offset down-right.
         shadow: klyff::Shadow {
@@ -314,6 +318,7 @@ fn build_text(
             direction: glam::vec2(3.0, 3.0),
             size: 0.0,
             spread: 0.0,
+            roundness: 0.5,
         },
     };
     klyff::StyledText::new(text, style)

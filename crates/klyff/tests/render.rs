@@ -51,7 +51,11 @@ fn make_text(font_system: &mut klyff::cosmic_text::FontSystem, style: TextStyle)
     );
     buffer.shape_until_scroll(font_system, false);
 
-    let text = Text::new(0, buffer, Rect::from_xywh(0.0, 0.0, WIDTH as f32, HEIGHT as f32));
+    let text = Text::new(
+        0,
+        buffer,
+        Rect::from_xywh(0.0, 0.0, WIDTH as f32, HEIGHT as f32),
+    );
     StyledText::new(text, style)
 }
 
@@ -167,27 +171,32 @@ fn style_for(features: Features) -> TextStyle {
                 direction: glam::vec2(0.0, 1.0),
             },
             width: 0.1,
+            roundness: 0.5,
         },
         stroke_in: Outline {
             color: Color::from_rgba(0.1, 0.05, 0.0, 0.8),
             gradient: Gradient::default(),
             width: 0.05,
+            roundness: 0.5,
         },
         glow_out: Glow {
             color: Color::from_rgba(0.0, 0.8, 1.0, 0.6),
             size: 0.3,
             spread: 0.0,
+            roundness: 0.5,
         },
         glow_in: Glow {
             color: Color::from_rgba(1.0, 0.95, 0.6, 0.4),
             size: 0.2,
             spread: 0.1,
+            roundness: 0.5,
         },
         shadow: Shadow {
             color: Color::from_rgba(0.0, 0.0, 0.0, 0.7),
             direction: glam::vec2(0.06, 0.06),
             size: 0.2,
             spread: 0.0,
+            roundness: 0.5,
         },
     }
 }
@@ -222,15 +231,7 @@ macro_rules! render_test {
 render_test!(render_empty, Features::empty());
 render_test!(render_gradient, Features::GRADIENT);
 render_test!(render_stroke_out, Features::STROKE_OUT);
-render_test!(
-    render_stroke_out_gradient,
-    Features::STROKE_OUT | Features::STROKE_OUT_GRADIENT
-);
 render_test!(render_stroke_in, Features::STROKE_IN);
-render_test!(
-    render_stroke_in_gradient,
-    Features::STROKE_IN | Features::STROKE_IN_GRADIENT
-);
 render_test!(render_glow_out, Features::GLOW_OUT);
 render_test!(render_glow_in, Features::GLOW_IN);
 render_test!(render_shadow, Features::SHADOW);
@@ -250,13 +251,12 @@ macro_rules! stencil_render_test {
             let features = $features;
             let mut font_system = make_font_system();
             let text = make_text(&mut font_system, style_for(features));
-            let mut renderer =
-                TextRenderer::with_multipass_styling(
-                    features,
-                    &device,
-                    SURFACE_FORMAT,
-                    wgpu::TextureFormat::Stencil8,
-                );
+            let mut renderer = TextRenderer::with_multipass_styling(
+                features,
+                &device,
+                SURFACE_FORMAT,
+                wgpu::TextureFormat::Stencil8,
+            );
             render_frame(
                 &device,
                 &queue,

@@ -23,6 +23,7 @@ struct Effect {
     render_dist_range: vec2f,
     max_alpha_dist_range: vec2f,
     offset: vec2f,
+    roundness: f32,
 }
 
 struct Uniforms {
@@ -94,7 +95,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
     let effect = effects[in.effect_index];
 
     let s = sample_atlas(in.uvw);
-    let msdf = median(s.r, s.g, s.b);
+    let msdf = mix(median(s.r, s.g, s.b), s.a, effect.roundness);
     let dist = color_to_dist(msdf, in.em_size);
     let alpha = msdf_coverage(dist, effect, in.em_size);
     var col = effect_color(effect, in.gradient_pos);
@@ -107,7 +108,7 @@ fn fs_discarding(in: VertexOutput) -> @location(0) vec4f {
     let effect = effects[in.effect_index];
 
     let s = sample_atlas(in.uvw);
-    let msdf = median(s.r, s.g, s.b);
+    let msdf = mix(median(s.r, s.g, s.b), s.a, effect.roundness);
     let dist = color_to_dist(msdf, in.em_size);
     let alpha = msdf_coverage(dist, effect, in.em_size);
     if alpha <= 0.0 { discard; }
@@ -120,7 +121,7 @@ fn fs_discarding(in: VertexOutput) -> @location(0) vec4f {
 fn fs_stencil_pass(in: VertexOutput) -> @location(0) vec4f {
     let effect = effects[in.effect_index];
     let s = sample_atlas(in.uvw);
-    let msdf = median(s.r, s.g, s.b);
+    let msdf = mix(median(s.r, s.g, s.b), s.a, effect.roundness);
     let dist = color_to_dist(msdf, in.em_size);
     let alpha = msdf_coverage(dist, effect, in.em_size);
     if alpha <= 0.0 { discard; }

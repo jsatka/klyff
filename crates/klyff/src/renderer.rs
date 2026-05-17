@@ -329,6 +329,7 @@ fn effect_full(style: &TextStyle, glyph: &DecodedGlyph, gradient_region: Rect) -
         gradient: (style.gradient.direction != glam::Vec2::ZERO).then_some(style.gradient),
         offset: glam::Vec2::ZERO,
         gradient_region,
+        roundness: 0.0,
     }
 }
 
@@ -342,6 +343,7 @@ fn effect_stencil(_style: &TextStyle, glyph: &DecodedGlyph, gradient_region: Rec
         gradient: None,
         offset: glam::Vec2::ZERO,
         gradient_region,
+        roundness: 0.0,
     }
 }
 
@@ -355,6 +357,7 @@ fn effect_fill(style: &TextStyle, glyph: &DecodedGlyph, gradient_region: Rect) -
         gradient: (style.gradient.direction != glam::Vec2::ZERO).then_some(style.gradient),
         offset: glam::Vec2::ZERO,
         gradient_region,
+        roundness: 0.0,
     }
 }
 
@@ -372,6 +375,7 @@ fn effect_stroke_in(
             .then_some(style.stroke_in.gradient),
         offset: glam::Vec2::ZERO,
         gradient_region,
+        roundness: style.stroke_in.roundness,
     }
 }
 
@@ -389,6 +393,7 @@ fn effect_stroke_out(
             .then_some(style.stroke_out.gradient),
         offset: glam::Vec2::ZERO,
         gradient_region,
+        roundness: style.stroke_out.roundness,
     }
 }
 
@@ -405,6 +410,7 @@ fn effect_glow_in(style: &TextStyle, _glyph: &DecodedGlyph, gradient_region: Rec
         gradient: None,
         offset: glam::Vec2::ZERO,
         gradient_region,
+        roundness: style.glow_in.roundness,
     }
 }
 
@@ -421,6 +427,7 @@ fn effect_glow_out(style: &TextStyle, _glyph: &DecodedGlyph, gradient_region: Re
         gradient: None,
         offset: glam::Vec2::ZERO,
         gradient_region,
+        roundness: style.glow_out.roundness,
     }
 }
 
@@ -437,5 +444,6 @@ fn effect_shadow(style: &TextStyle, glyph: &DecodedGlyph, gradient_region: Rect)
         gradient: None,
         offset: style.shadow.direction,
         gradient_region,
+        roundness: style.shadow.roundness,
     }
 }
