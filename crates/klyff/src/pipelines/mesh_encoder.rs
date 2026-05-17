@@ -1,76 +1,24 @@
-use bytemuck::Zeroable as _;
-use wgpu::util::DeviceExt as _;
+use super::{DEFAULT_BUFFER_SIZE, DecodedGlyph, EncoderContext, upload_buf};
+use crate::{CachedGlyph, FontData, GlyphKey, Rect, Text};
 
-use crate::{
-    CachedGlyph, Color, FontData, GlyphKey, Gradient, Rect, Text, TextureAtlas, pipelines,
-    types::{DecodedGlyph, EffectVertex, VertexDataMsdf, VertexDataRasterized},
-};
-
-/// Resources borrowed during encoding.
-pub struct EncoderContext<'a> {
-    pub atlas: &'a mut TextureAtlas,
-    pub msdf_generator: &'a mut klyff_msdf::MsdfGenerator,
-    pub device: &'a wgpu::Device,
-    pub queue: &'a wgpu::Queue,
-    pub cmd_encoder: &'a mut wgpu::CommandEncoder,
-    pub font_system: &'a mut cosmic_text::FontSystem,
+#[derive(bytemuck::Pod, bytemuck::Zeroable, Clone, Copy)]
+#[repr(C)]
+pub(crate) struct VertexDataRasterized {
+    pub uvw: glam::Vec3,
+    pub screen_pos: glam::Vec2,
 }
 
-const DEFAULT_BUFFER_SIZE: u64 = 1024;
-
-pub struct ScreenSizeUniform {
-    uniform_bind_group_layout: wgpu::BindGroupLayout,
-    uniform_bind_group: wgpu::BindGroup,
-    uniform_buf: wgpu::Buffer,
-}
-
-impl ScreenSizeUniform {
-    pub fn new(device: &wgpu::Device) -> Self {
-        let uniform_bind_group_layout = pipelines::uniform_bind_group_layout(device);
-        let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("klyff uniform buffer"),
-            size: 8,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("klyff uniform bind group"),
-            layout: &uniform_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform_buf.as_entire_binding(),
-            }],
-        });
-
-        Self {
-            uniform_bind_group_layout,
-            uniform_bind_group,
-            uniform_buf,
-        }
-    }
-
-    /// The uniform bind group layout shared by all klyff pipelines (binds screen size).
-    pub fn uniform_bind_group_layout(&self) -> &wgpu::BindGroupLayout {
-        &self.uniform_bind_group_layout
-    }
-
-    pub fn uniform_bind_group(&self) -> &wgpu::BindGroup {
-        &self.uniform_bind_group
-    }
-
-    pub fn encode(&self, queue: &wgpu::Queue, surface_width: u32, surface_height: u32) {
-        // Shader-side `screen_size` is `vec2f`, not `vec2u` — cast before writing.
-        queue.write_buffer(
-            &self.uniform_buf,
-            0,
-            bytemuck::cast_slice(&[surface_width as f32, surface_height as f32]),
-        );
-    }
+#[derive(bytemuck::Pod, bytemuck::Zeroable, Clone, Copy)]
+#[repr(C)]
+pub(crate) struct VertexDataMsdf {
+    pub uvw: glam::Vec3,
+    pub screen_pos: glam::Vec2,
+    pub em_size: f32,
 }
 
 /// Encodes [`Text`] into mesh geometry.
 ///
-/// This struct emits data into (vertex / index buffers) plus a list of [`DecodedGlyph`]s
+/// This struct emits data into vertex / index buffers, plus a list of [`DecodedGlyph`]s
 /// that [`EffectEncoder`] can iterate over in a second pass.
 ///
 /// A single [`MeshEncoder`] can be reused across every MSDF sub-pass in a frame, which allows
@@ -158,8 +106,7 @@ impl MeshEncoder {
         &self.rasterized_index_buf
     }
 
-    /// Encode geometry for the supplied texts into GPU buffers. SDF padding is read from
-    /// [`Text::custom_padding`] on each text.
+    /// Encode geometry for the supplied texts into GPU buffers.
     pub fn encode<'txt>(
         &mut self,
         ctx: EncoderContext<'_>,
@@ -371,233 +318,4 @@ impl MeshEncoder {
             );
         }
     }
-}
-
-/// Style data describing how a single glyph should be rendered in a single pass. Multiple glyphs
-/// with the same [`GlyphEffect`] share an entry in the storage buffer.
-#[derive(Clone, Copy, PartialEq)]
-pub struct GlyphEffect {
-    /// SDF distance range over which the pass renders. Outside this range, alpha is zero.
-    pub render_dist_range: (f32, f32),
-    /// SDF distance range over which alpha reaches 1.0. Used for glows / shadows that have a
-    /// solid-inside portion.
-    pub max_alpha_dist_range: (f32, f32),
-    pub color: Color,
-    pub gradient: Option<Gradient>,
-    pub offset: glam::Vec2,
-    pub gradient_region: Rect,
-    pub roundness: f32,
-}
-
-/// GPU-layout of [`GlyphEffect`]. Matches the `Effect` struct in `msdf.wgsl`
-#[repr(C)]
-#[derive(bytemuck::Pod, bytemuck::Zeroable, Clone, Copy)]
-struct GlyphEffectGpu {
-    color: [f32; 4],
-    gradient_color: [f32; 4],
-    gradient_direction: [f32; 2],
-    render_dist_range: [f32; 2],
-    max_alpha_dist_range: [f32; 2],
-    offset: [f32; 2],
-    roundness: f32,
-}
-
-impl GlyphEffectGpu {
-    fn from_effect(e: &GlyphEffect) -> Self {
-        let (gc, gd) = match e.gradient {
-            Some(g) => (g.second_color.0.to_array(), g.direction.to_array()),
-            None => ([0.0; 4], [0.0; 2]),
-        };
-        Self {
-            color: e.color.0.to_array(),
-            gradient_color: gc,
-            gradient_direction: gd,
-            render_dist_range: [e.render_dist_range.0, e.render_dist_range.1],
-            max_alpha_dist_range: [e.max_alpha_dist_range.0, e.max_alpha_dist_range.1],
-            offset: e.offset.to_array(),
-            roundness: e.roundness,
-        }
-    }
-}
-
-pub struct EffectEncoder {
-    content_buffer: wgpu::Buffer,
-    content_write: Vec<u8>,
-    index_lookup: Vec<GlyphEffect>,
-
-    index_of_glyph_buffer: wgpu::Buffer,
-    index_of_glyph_write: Vec<u8>,
-
-    bind_group_layout: wgpu::BindGroupLayout,
-    bind_group: wgpu::BindGroup,
-}
-
-impl EffectEncoder {
-    pub fn new(device: &wgpu::Device) -> Self {
-        let bind_group_layout = pipelines::storage_bind_group_layout(device);
-        let content_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("klyff glyph effect storage buffer"),
-            size: DEFAULT_BUFFER_SIZE,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let index_of_glyph_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("klyff effect index of glyph buffer"),
-            size: DEFAULT_BUFFER_SIZE,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let bind_group = make_effect_bind_group(device, &bind_group_layout, &content_buffer);
-        Self {
-            content_buffer,
-            content_write: Vec::new(),
-            index_lookup: Vec::new(),
-            index_of_glyph_buffer,
-            index_of_glyph_write: Vec::new(),
-            bind_group_layout,
-            bind_group,
-        }
-    }
-
-    pub fn bind_group(&self) -> &wgpu::BindGroup {
-        &self.bind_group
-    }
-
-    pub fn index_of_glyph_buffer(&self) -> &wgpu::Buffer {
-        &self.index_of_glyph_buffer
-    }
-
-    /// Encode effect data for every MSDF glyph. Each item pairs the decoded glyph with its
-    /// pre-computed [`GlyphEffect`] and the screen-space gradient region used to normalise
-    /// gradient UV coordinates.
-    pub fn encode(
-        &mut self,
-        ctx: EncoderContext<'_>,
-        mesh_encoder: &MeshEncoder,
-        mut glyph_effect_map: impl FnMut(DecodedGlyph) -> GlyphEffect,
-    ) {
-        self.content_write.clear();
-        self.index_of_glyph_write.clear();
-        self.index_lookup.clear();
-
-        for decoded_glyph in mesh_encoder.decoded_glyphs_msdf() {
-            let glyph_effect = glyph_effect_map(*decoded_glyph);
-            let index = match self.index_lookup.iter().position(|e| e == &glyph_effect) {
-                Some(i) => i as u32,
-                None => {
-                    let i = self.index_lookup.len() as u32;
-                    self.index_lookup.push(glyph_effect);
-                    self.content_write
-                        .extend(bytemuck::bytes_of(&GlyphEffectGpu::from_effect(
-                            &glyph_effect,
-                        )));
-                    i
-                }
-            };
-
-            let rect = decoded_glyph.glyph_rect;
-            let region = glyph_effect.gradient_region;
-            let rw = region.max.x - region.min.x;
-            let rh = region.max.y - region.min.y;
-            for corner in [
-                glam::vec2(rect.min.x, rect.min.y),
-                glam::vec2(rect.min.x, rect.max.y),
-                glam::vec2(rect.max.x, rect.min.y),
-                glam::vec2(rect.max.x, rect.max.y),
-            ] {
-                let gradient_pos = glam::vec2(
-                    (corner.x - region.min.x) / rw,
-                    (corner.y - region.min.y) / rh,
-                );
-                self.index_of_glyph_write
-                    .extend(bytemuck::bytes_of(&EffectVertex {
-                        effect_index: index,
-                        gradient_pos,
-                    }));
-            }
-        }
-
-        // Storage buffer must be non-empty for the pipeline to bind it. Write a single
-        // zeroed effect so the shader can safely index `effects[0]`.
-        if self.content_write.is_empty() {
-            self.content_write
-                .extend(bytemuck::bytes_of(&GlyphEffectGpu::zeroed()));
-        }
-
-        let reallocated = upload_buf(
-            ctx.device,
-            ctx.queue,
-            &mut self.content_buffer,
-            &self.content_write,
-            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            "klyff glyph effect storage buffer",
-        );
-        if reallocated {
-            self.bind_group =
-                make_effect_bind_group(ctx.device, &self.bind_group_layout, &self.content_buffer);
-        }
-
-        upload_buf(
-            ctx.device,
-            ctx.queue,
-            &mut self.index_of_glyph_buffer,
-            &self.index_of_glyph_write,
-            wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            "klyff effect vertex buffer",
-        );
-    }
-}
-
-fn make_effect_bind_group(
-    device: &wgpu::Device,
-    layout: &wgpu::BindGroupLayout,
-    content_buffer: &wgpu::Buffer,
-) -> wgpu::BindGroup {
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("klyff glyph effect bind group"),
-        layout,
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: content_buffer.as_entire_binding(),
-        }],
-    })
-}
-
-/// Uploads `data` into `buffer`, growing the buffer (and returning `true`) if needed.
-fn upload_buf(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    buffer: &mut wgpu::Buffer,
-    data: &[u8],
-    usage: wgpu::BufferUsages,
-    label: &str,
-) -> bool {
-    if data.is_empty() {
-        return false;
-    }
-    let padded_len = data
-        .len()
-        .next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT as usize);
-
-    if buffer.size() >= padded_len as u64 {
-        queue.write_buffer(buffer, 0, data);
-        return false;
-    }
-
-    *buffer = if padded_len == data.len() {
-        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some(label),
-            contents: data,
-            usage,
-        })
-    } else {
-        let mut padded = data.to_vec();
-        padded.resize(padded_len, 0u8);
-        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some(label),
-            contents: &padded,
-            usage,
-        })
-    };
-    true
 }

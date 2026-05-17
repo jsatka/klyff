@@ -78,7 +78,6 @@ struct State {
     atlas: klyff::TextureAtlas,
     font_system: klyff::cosmic_text::FontSystem,
     text: klyff::StyledText,
-    stencil_view: wgpu::TextureView,
 }
 
 impl State {
@@ -126,18 +125,12 @@ impl State {
         };
         surface.configure(&device, &surface_config);
 
-        let text_resources = klyff::TextRenderer::with_multipass_styling(
-            Features::all(),
-            &device,
-            surface_format,
-            wgpu::TextureFormat::Stencil8,
-        );
+        let text_resources =
+            klyff::TextRenderer::with_styling(Features::all(), &device, surface_format);
         let atlas = klyff::TextureAtlas::new(&device, klyff::TextureAtlasDescriptor::default());
 
         let mut font_system = klyff::cosmic_text::FontSystem::new();
         let text = build_text(&mut font_system, size.width as f32, size.height as f32);
-
-        let stencil_view = make_stencil_view(&device, surface_config.width, surface_config.height);
 
         Self {
             window,
@@ -149,7 +142,6 @@ impl State {
             atlas,
             font_system,
             text,
-            stencil_view,
         }
     }
 
@@ -158,11 +150,6 @@ impl State {
         self.surface_config.height = size.height.max(1);
         self.surface.configure(&self.device, &self.surface_config);
         self.text = build_text(&mut self.font_system, size.width as f32, size.height as f32);
-        self.stencil_view = make_stencil_view(
-            &self.device,
-            self.surface_config.width,
-            self.surface_config.height,
-        );
     }
 
     fn render(&mut self) -> Result<(), wgpu::SurfaceError> {
@@ -204,17 +191,7 @@ impl State {
                         store: wgpu::StoreOp::Store,
                     },
                 })],
-                depth_stencil_attachment: Some({
-                    let texture_view: &wgpu::TextureView = &self.stencil_view;
-                    wgpu::RenderPassDepthStencilAttachment {
-                        view: texture_view,
-                        depth_ops: None,
-                        stencil_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(0),
-                            store: wgpu::StoreOp::Discard,
-                        }),
-                    }
-                }),
+                depth_stencil_attachment: None,
                 occlusion_query_set: None,
                 timestamp_writes: None,
             });
@@ -226,24 +203,6 @@ impl State {
         output.present();
         Ok(())
     }
-}
-
-fn make_stencil_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
-    let tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("klyff stencil texture"),
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Stencil8,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-    });
-    tex.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
 // ---------------------------------------------------------------------------
@@ -276,16 +235,16 @@ fn build_text(
     );
     let style = klyff::TextStyle {
         // White-to-gold vertical gradient on the fill.
-        color: klyff::Color::WHITE,
-        gradient: klyff::Gradient {
-            second_color: klyff::Color::from_hex(0xFFCC33),
+        color: klyff::GlyphColoring::Gradient {
+            primary: klyff::Color::WHITE,
+            secondary: klyff::Color::from_hex(0xFFCC33),
             direction: glam::vec2(0.0, 1.0),
         },
         // Red outer stroke with a slight orange gradient.
         stroke_out: klyff::Outline {
-            color: klyff::Color::from_rgb(0.9, 0.1, 0.1),
-            gradient: klyff::Gradient {
-                second_color: klyff::Color::from_rgb(1.0, 0.4, 0.0),
+            color: klyff::GlyphColoring::Gradient {
+                primary: klyff::Color::from_rgb(0.9, 0.1, 0.1),
+                secondary: klyff::Color::from_rgb(1.0, 0.4, 0.0),
                 direction: glam::vec2(0.0, 1.0),
             },
             width: 3.0,
@@ -293,33 +252,33 @@ fn build_text(
         },
         // Thin dark inner stroke for crispness.
         stroke_in: klyff::Outline {
-            color: klyff::Color::from_rgb(0.1, 0.05, 0.0),
-            gradient: klyff::Gradient::default(),
+            color: klyff::GlyphColoring::Solid(klyff::Color::from_rgb(0.1, 0.05, 0.0)),
             width: 1.0,
             roundness: 0.5,
         },
         // Soft cyan outer glow.
         glow_out: klyff::Glow {
-            color: klyff::Color::from_rgba(0.0, 0.8, 1.0, 0.6),
-            size: 3.0,
+            color: klyff::GlyphColoring::Solid(klyff::Color::from_rgba(0.0, 0.8, 1.0, 0.6)),
+            width: 3.0,
             spread: 0.0,
             roundness: 0.5,
         },
         // Warm inner glow.
         glow_in: klyff::Glow {
-            color: klyff::Color::from_rgba(0.0, 0.8, 0.0, 0.6),
-            size: 3.0,
+            color: klyff::GlyphColoring::Solid(klyff::Color::from_rgba(0.0, 0.8, 0.0, 0.6)),
+            width: 3.0,
             spread: 0.0,
             roundness: 0.5,
         },
         // Soft drop shadow offset down-right.
         shadow: klyff::Shadow {
-            color: klyff::Color::from_rgba(0.0, 0.0, 0.0, 0.0),
+            color: klyff::GlyphColoring::Solid(klyff::Color::from_rgba(0.0, 0.0, 0.0, 0.5)),
             direction: glam::vec2(3.0, 3.0),
-            size: 0.0,
+            additional_width: 0.0,
             spread: 0.0,
             roundness: 0.5,
         },
+        ..Default::default()
     };
     klyff::StyledText::new(text, style)
 }

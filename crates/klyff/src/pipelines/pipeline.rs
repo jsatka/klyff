@@ -1,23 +1,7 @@
-use crate::pipelines::encoder::ScreenSizeUniform;
-use crate::types::{EffectVertex, VertexDataMsdf, VertexDataRasterized};
-
+use super::effect_encoder::EffectVertex;
+use super::mesh_encoder::{VertexDataMsdf, VertexDataRasterized};
+use super::screen_size_uniform::ScreenSizeUniform;
 use crate::{MeshEncoder, TextureAtlas, pipelines::EffectEncoder};
-
-#[non_exhaustive]
-pub struct MsdfPipelineInput<'a> {
-    pub atlas_bind_group_layout: &'a wgpu::BindGroupLayout,
-    pub uniform_bind_group_layout: &'a wgpu::BindGroupLayout,
-    pub storage_buffer_layout: &'a wgpu::BindGroupLayout,
-    pub surface_format: wgpu::TextureFormat,
-    pub stencil_format: wgpu::TextureFormat,
-}
-
-#[non_exhaustive]
-pub struct RasterizedPipelineInput<'a> {
-    pub atlas_bind_group_layout: &'a wgpu::BindGroupLayout,
-    pub uniform_bind_group_layout: &'a wgpu::BindGroupLayout,
-    pub surface_format: wgpu::TextureFormat,
-}
 
 const MSDF_MESH_ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
     // uvw
@@ -100,115 +84,34 @@ pub(crate) fn storage_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGrou
     })
 }
 
-/// Built-in MSDF pipeline variants. Used by [`MsdfTextPipeline::built_in`] to select the stencil
-/// state, colour-write mask, and fragment entry point for the pipeline.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BuiltinMsdfPipelineType {
-    /// Single-pass rendering, no stencil setup needed.
-    SinglePass,
-    /// Multi-pass: writes `1` to stencil inside glyph bodies, no colour output.
-    StencilSetup,
-    /// Multi-pass: fill + inner effects. Passes where `stencil < 1`.
-    Fill,
-    /// Multi-pass: outer stroke. Passes where `stencil == 0` (outside glyph), increments stencil.
-    StrokeOut,
-    /// Multi-pass: outer glow. Passes where `stencil == 1` (after StrokeOut may have
-    /// incremented), does not modify stencil.
-    OuterGlow,
-    /// Multi-pass: drop shadow. Same stencil gating as `OuterGlow`.
-    Shadow,
-}
-
 /// Renders MSDF glyphs encoded by [`MeshEncoder`] + [`EffectEncoder`].
 pub struct MsdfTextPipeline {
     pipeline: wgpu::RenderPipeline,
 }
 
 impl MsdfTextPipeline {
-    /// Builds a ready-to-use pipeline for a built-in pass variant.
-    pub fn built_in(
+    /// Builds a pipeline with built-in shader.
+    pub fn new(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -> Self {
+        Self::new_and_modify(device, surface_format, |x| x)
+    }
+
+    pub fn new_and_modify(
         device: &wgpu::Device,
-        input: MsdfPipelineInput<'_>,
-        ty: BuiltinMsdfPipelineType,
+        surface_format: wgpu::TextureFormat,
+        modifer: impl FnOnce(wgpu::RenderPipelineDescriptor<'_>) -> wgpu::RenderPipelineDescriptor<'_>,
     ) -> Self {
-        fn depth_stencil(
-            format: wgpu::TextureFormat,
-            stencil_cmp: wgpu::CompareFunction,
-            stencil_op: wgpu::StencilOperation,
-        ) -> wgpu::DepthStencilState {
-            let has_depth = format.has_depth_aspect();
-            wgpu::DepthStencilState {
-                format,
-                depth_write_enabled: has_depth,
-                depth_compare: if has_depth {
-                    wgpu::CompareFunction::Always
-                } else {
-                    wgpu::CompareFunction::Always
-                },
-                stencil: wgpu::StencilState {
-                    front: wgpu::StencilFaceState {
-                        compare: stencil_cmp,
-                        fail_op: wgpu::StencilOperation::Keep,
-                        depth_fail_op: wgpu::StencilOperation::Keep,
-                        pass_op: stencil_op,
-                    },
-                    back: wgpu::StencilFaceState {
-                        compare: wgpu::CompareFunction::Never,
-                        fail_op: wgpu::StencilOperation::Keep,
-                        depth_fail_op: wgpu::StencilOperation::Keep,
-                        pass_op: wgpu::StencilOperation::Keep,
-                    },
-                    read_mask: 0xFF,
-                    write_mask: 0xFF,
-                },
-                bias: wgpu::DepthBiasState::default(),
-            }
-        }
-        let fmt = input.stencil_format;
-        let depth_stencil_state = match ty {
-            BuiltinMsdfPipelineType::SinglePass => None,
-            BuiltinMsdfPipelineType::StencilSetup => Some(depth_stencil(
-                fmt,
-                wgpu::CompareFunction::Always,
-                wgpu::StencilOperation::Replace,
-            )),
-            BuiltinMsdfPipelineType::Fill => Some(depth_stencil(
-                fmt,
-                wgpu::CompareFunction::Less,
-                wgpu::StencilOperation::Keep,
-            )),
-            BuiltinMsdfPipelineType::StrokeOut => Some(depth_stencil(
-                fmt,
-                wgpu::CompareFunction::Equal,
-                wgpu::StencilOperation::IncrementClamp,
-            )),
-            BuiltinMsdfPipelineType::OuterGlow | BuiltinMsdfPipelineType::Shadow => {
-                Some(depth_stencil(
-                    fmt,
-                    wgpu::CompareFunction::Equal,
-                    wgpu::StencilOperation::Keep,
-                ))
-            }
-        };
-
-        let color_write_mask = match ty {
-            BuiltinMsdfPipelineType::StencilSetup => wgpu::ColorWrites::empty(),
-            _ => wgpu::ColorWrites::ALL,
-        };
-
         let shader = device.create_shader_module(wgpu::include_wgsl!("msdf.wgsl"));
+        let atlas_bgl = TextureAtlas::bind_group_layout(device);
+        let uniform_bgl = uniform_bind_group_layout(device);
+        let storage_bgl = storage_bind_group_layout(device);
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("klyff text pipeline layout"),
-            bind_group_layouts: &[
-                input.atlas_bind_group_layout,
-                input.uniform_bind_group_layout,
-                input.storage_buffer_layout,
-            ],
+            bind_group_layouts: &[&atlas_bgl, &uniform_bgl, &storage_bgl],
             push_constant_ranges: &[],
         });
 
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let desc = wgpu::RenderPipelineDescriptor {
             label: Some("klyff msdf pipeline"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
@@ -230,18 +133,11 @@ impl MsdfTextPipeline {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some(match ty {
-                    BuiltinMsdfPipelineType::SinglePass => "fs_main",
-                    BuiltinMsdfPipelineType::StencilSetup => "fs_stencil_pass",
-                    BuiltinMsdfPipelineType::Fill => "fs_discarding",
-                    BuiltinMsdfPipelineType::StrokeOut => "fs_discarding",
-                    BuiltinMsdfPipelineType::OuterGlow => "fs_main",
-                    BuiltinMsdfPipelineType::Shadow => "fs_main",
-                }),
+                entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: input.surface_format,
+                    format: surface_format,
                     blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: color_write_mask,
+                    write_mask: wgpu::ColorWrites::all(),
                 })],
                 compilation_options: Default::default(),
             }),
@@ -254,19 +150,17 @@ impl MsdfTextPipeline {
                 polygon_mode: wgpu::PolygonMode::Fill,
                 conservative: false,
             },
-            depth_stencil: depth_stencil_state,
+            depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
             multiview: None,
             cache: None,
-        });
+        };
 
-        Self { pipeline }
-    }
+        let desc = modifer(desc);
 
-    /// Wraps a user-supplied pipeline. The caller is responsible for matching the bind-group
-    /// layout and vertex buffer layout expected by `msdf.wgsl`.
-    pub fn with_custom_pipeline(pipeline: wgpu::RenderPipeline) -> Self {
-        Self { pipeline }
+        Self {
+            pipeline: device.create_render_pipeline(&desc),
+        }
     }
 
     /// Records the draw calls to render the glyphs encoded in `mesh` + `effect` into `pass`.
@@ -299,63 +193,66 @@ impl MsdfTextPipeline {
 pub struct RasterizedTextPipeline(wgpu::RenderPipeline);
 
 impl RasterizedTextPipeline {
-    pub fn new(device: &wgpu::Device, input: RasterizedPipelineInput<'_>) -> Self {
+    pub fn new(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -> Self {
+        Self::new_and_modify(device, surface_format, |x| x)
+    }
+    pub fn new_and_modify(
+        device: &wgpu::Device,
+        surface_format: wgpu::TextureFormat,
+        modify: impl FnOnce(wgpu::RenderPipelineDescriptor) -> wgpu::RenderPipelineDescriptor,
+    ) -> Self {
         let shader = device.create_shader_module(wgpu::include_wgsl!("rasterized.wgsl"));
+        let atlas_bgl = TextureAtlas::bind_group_layout(device);
+        let uniform_bgl = uniform_bind_group_layout(device);
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("klyff text pipeline layout for rasterized glyphs"),
-            bind_group_layouts: &[
-                input.atlas_bind_group_layout,
-                input.uniform_bind_group_layout,
-            ],
+            bind_group_layouts: &[&atlas_bgl, &uniform_bgl],
             push_constant_ranges: &[],
         });
 
-        Self(
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("klyff text pipeline for rasterized glyphs"),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[wgpu::VertexBufferLayout {
-                        array_stride: std::mem::size_of::<VertexDataRasterized>() as u64,
-                        step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &RASTERIZED_ATTRIBUTES,
-                    }],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: input.surface_format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    strip_index_format: None,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: None,
-                    unclipped_depth: false,
-                    polygon_mode: wgpu::PolygonMode::Fill,
-                    conservative: false,
-                },
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                multiview: None,
-                cache: None,
+        let desc = wgpu::RenderPipelineDescriptor {
+            label: Some("klyff text pipeline for rasterized glyphs"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<VertexDataRasterized>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &RASTERIZED_ATTRIBUTES,
+                }],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: surface_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
             }),
-        )
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                unclipped_depth: false,
+                polygon_mode: wgpu::PolygonMode::Fill,
+                conservative: false,
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        };
+        let desc = modify(desc);
+        Self(device.create_render_pipeline(&desc))
     }
 
-    pub fn with_custom_pipeline(pipeline: wgpu::RenderPipeline) -> Self {
-        Self(pipeline)
-    }
-
+    /// Records the draw calls to render the glyphs encoded in `mesh`.
     pub fn render<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
@@ -381,7 +278,6 @@ impl RasterizedTextPipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::TextureAtlas;
 
     async fn request_device() -> Option<(wgpu::Device, wgpu::Queue)> {
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
@@ -404,30 +300,8 @@ mod tests {
         let Some((device, _)) = pollster::block_on(request_device()) else {
             return;
         };
-        let atlas_layout = TextureAtlas::bind_group_layout(&device);
-        let uniform_layout = uniform_bind_group_layout(&device);
-        let storage_layout = storage_bind_group_layout(&device);
 
-        for pipeline_type in [
-            BuiltinMsdfPipelineType::Fill,
-            BuiltinMsdfPipelineType::Shadow,
-            BuiltinMsdfPipelineType::StrokeOut,
-            BuiltinMsdfPipelineType::SinglePass,
-            BuiltinMsdfPipelineType::StencilSetup,
-            BuiltinMsdfPipelineType::OuterGlow,
-        ] {
-            MsdfTextPipeline::built_in(
-                &device,
-                MsdfPipelineInput {
-                    atlas_bind_group_layout: &atlas_layout,
-                    uniform_bind_group_layout: &uniform_layout,
-                    surface_format: wgpu::TextureFormat::Bgra8UnormSrgb,
-                    storage_buffer_layout: &storage_layout,
-                    stencil_format: wgpu::TextureFormat::Depth24PlusStencil8,
-                },
-                pipeline_type,
-            );
-        }
+        MsdfTextPipeline::new(&device, wgpu::TextureFormat::Bgra8UnormSrgb);
     }
 
     #[test]
@@ -435,15 +309,6 @@ mod tests {
         let Some((device, _)) = pollster::block_on(request_device()) else {
             return;
         };
-        let atlas_layout = TextureAtlas::bind_group_layout(&device);
-        let uniform_layout = uniform_bind_group_layout(&device);
-        RasterizedTextPipeline::new(
-            &device,
-            RasterizedPipelineInput {
-                atlas_bind_group_layout: &atlas_layout,
-                uniform_bind_group_layout: &uniform_layout,
-                surface_format: wgpu::TextureFormat::Bgra8UnormSrgb,
-            },
-        );
+        RasterizedTextPipeline::new(&device, wgpu::TextureFormat::Bgra8UnormSrgb);
     }
 }

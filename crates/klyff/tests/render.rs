@@ -2,7 +2,7 @@
 //! no runtime panics occur.
 
 use klyff::{
-    Color, Features, Glow, Gradient, Outline, Rect, Shadow, StyledText, Text, TextRenderer,
+    Color, Features, Glow, GlyphColoring, Outline, Rect, Shadow, StyledText, Text, TextRenderer,
     TextStyle, TextureAtlas, TextureAtlasDescriptor,
 };
 
@@ -65,7 +65,6 @@ fn render_frame(
     renderer: &mut TextRenderer,
     font_system: &mut klyff::cosmic_text::FontSystem,
     text: &StyledText,
-    use_stencil: bool,
 ) {
     let mut atlas = TextureAtlas::new(device, TextureAtlasDescriptor::default());
     let target = device.create_texture(&wgpu::TextureDescriptor {
@@ -83,24 +82,6 @@ fn render_frame(
         view_formats: &[],
     });
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-
-    let stencil_view = use_stencil.then(|| {
-        let tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("klyff stencil texture"),
-            size: wgpu::Extent3d {
-                width: WIDTH,
-                height: HEIGHT,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Stencil8,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
-        tex.create_view(&wgpu::TextureViewDescriptor::default())
-    });
 
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
 
@@ -126,16 +107,7 @@ fn render_frame(
                     store: wgpu::StoreOp::Store,
                 },
             })],
-            depth_stencil_attachment: stencil_view.as_ref().map(|x| {
-                wgpu::RenderPassDepthStencilAttachment {
-                    view: x,
-                    depth_ops: None,
-                    stencil_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(0),
-                        store: wgpu::StoreOp::Discard,
-                    }),
-                }
-            }),
+            depth_stencil_attachment: None,
             occlusion_query_set: None,
             timestamp_writes: None,
         });
@@ -153,48 +125,43 @@ fn render_frame(
 // Per-feature styles
 // ---------------------------------------------------------------------------
 
-fn style_for(features: Features) -> TextStyle {
+fn style() -> TextStyle {
     TextStyle {
-        color: if features.intersects(Features::GRADIENT) {
-            Color::from_rgb(1.0, 0.5, 0.0)
-        } else {
-            Color::WHITE
-        },
-        gradient: Gradient {
-            second_color: Color::from_rgb(0.0, 0.5, 1.0),
+        color: GlyphColoring::Gradient {
+            primary: Color::from_rgb(1.0, 0.5, 0.0),
+            secondary: Color::from_rgb(0.0, 0.5, 1.0),
             direction: glam::vec2(0.0, 1.0),
         },
         stroke_out: Outline {
-            color: Color::from_rgb(0.8, 0.0, 0.0),
-            gradient: Gradient {
-                second_color: Color::from_rgb(1.0, 0.4, 0.0),
+            color: GlyphColoring::Gradient {
+                primary: Color::from_rgb(0.8, 0.0, 0.0),
+                secondary: Color::from_rgb(1.0, 0.4, 0.0),
                 direction: glam::vec2(0.0, 1.0),
             },
             width: 0.1,
             roundness: 0.5,
         },
         stroke_in: Outline {
-            color: Color::from_rgba(0.1, 0.05, 0.0, 0.8),
-            gradient: Gradient::default(),
+            color: GlyphColoring::Solid(Color::from_rgba(0.1, 0.05, 0.0, 0.8)),
             width: 0.05,
             roundness: 0.5,
         },
         glow_out: Glow {
-            color: Color::from_rgba(0.0, 0.8, 1.0, 0.6),
-            size: 0.3,
+            color: GlyphColoring::Solid(Color::from_rgba(0.0, 0.8, 1.0, 0.6)),
+            width: 0.3,
             spread: 0.0,
             roundness: 0.5,
         },
         glow_in: Glow {
-            color: Color::from_rgba(1.0, 0.95, 0.6, 0.4),
-            size: 0.2,
+            color: GlyphColoring::Solid(Color::from_rgba(1.0, 0.95, 0.6, 0.4)),
+            width: 0.2,
             spread: 0.1,
             roundness: 0.5,
         },
         shadow: Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, 0.7),
+            color: GlyphColoring::Solid(Color::from_rgba(0.0, 0.0, 0.0, 0.7)),
             direction: glam::vec2(0.06, 0.06),
-            size: 0.2,
+            additional_width: 0.2,
             spread: 0.0,
             roundness: 0.5,
         },
@@ -212,24 +179,15 @@ macro_rules! render_test {
             let Some((device, queue)) = pollster::block_on(request_device()) else {
                 return;
             };
-            let features = $features;
             let mut font_system = make_font_system();
-            let text = make_text(&mut font_system, style_for(features));
+            let text = make_text(&mut font_system, style());
             let mut renderer = TextRenderer::new(&device, SURFACE_FORMAT);
-            render_frame(
-                &device,
-                &queue,
-                &mut renderer,
-                &mut font_system,
-                &text,
-                false,
-            );
+            render_frame(&device, &queue, &mut renderer, &mut font_system, &text);
         }
     };
 }
 
 render_test!(render_empty, Features::empty());
-render_test!(render_gradient, Features::GRADIENT);
 render_test!(render_stroke_out, Features::STROKE_OUT);
 render_test!(render_stroke_in, Features::STROKE_IN);
 render_test!(render_glow_out, Features::GLOW_OUT);
@@ -238,10 +196,10 @@ render_test!(render_shadow, Features::SHADOW);
 render_test!(render_all, Features::all());
 
 // ---------------------------------------------------------------------------
-// Stencil render tests (multi-pass)
+// Multi-pass render tests
 // ---------------------------------------------------------------------------
 
-macro_rules! stencil_render_test {
+macro_rules! multipass_render_test {
     ($name:ident, $features:expr) => {
         #[test]
         fn $name() {
@@ -250,26 +208,14 @@ macro_rules! stencil_render_test {
             };
             let features = $features;
             let mut font_system = make_font_system();
-            let text = make_text(&mut font_system, style_for(features));
-            let mut renderer = TextRenderer::with_multipass_styling(
-                features,
-                &device,
-                SURFACE_FORMAT,
-                wgpu::TextureFormat::Stencil8,
-            );
-            render_frame(
-                &device,
-                &queue,
-                &mut renderer,
-                &mut font_system,
-                &text,
-                true,
-            );
+            let text = make_text(&mut font_system, style());
+            let mut renderer = TextRenderer::with_styling(features, &device, SURFACE_FORMAT);
+            render_frame(&device, &queue, &mut renderer, &mut font_system, &text);
         }
     };
 }
 
-stencil_render_test!(render_stroke_out_stencil, Features::STROKE_OUT);
-stencil_render_test!(render_glow_out_stencil, Features::GLOW_OUT);
-stencil_render_test!(render_shadow_stencil, Features::SHADOW);
-stencil_render_test!(render_all_stencil, Features::all());
+multipass_render_test!(render_stroke_out_multipass, Features::STROKE_OUT);
+multipass_render_test!(render_glow_out_multipass, Features::GLOW_OUT);
+multipass_render_test!(render_shadow_multipass, Features::SHADOW);
+multipass_render_test!(render_all_multipass, Features::all());

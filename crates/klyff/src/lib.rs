@@ -1,4 +1,4 @@
-mod atlas;
+pub mod atlas;
 mod features;
 mod pipelines;
 mod renderer;
@@ -12,10 +12,10 @@ pub use cosmic_text;
 pub use features::Features;
 pub use fontdb;
 pub use pipelines::{
-    BuiltinMsdfPipelineType, EffectEncoder, EncoderContext, GlyphEffect, MeshEncoder,
-    MsdfPipelineInput, MsdfTextPipeline, RasterizedPipelineInput, RasterizedTextPipeline,
+    DecodedGlyph, EffectEncoder, EncoderContext, GlyphEffect, MeshEncoder, MsdfTextPipeline,
+    RasterizedTextPipeline, ScreenSizeUniform,
 };
 pub use renderer::TextRenderer;
 pub use types::{
-    Color, DecodedGlyph, Glow, Glyph, Gradient, Outline, Rect, Shadow, StyledText, Text, TextStyle,
+    Color, Glow, Glyph, GlyphColoring, Outline, Rect, Shadow, StyledText, Text, TextStyle,
 };

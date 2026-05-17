@@ -1,7 +1,9 @@
 mod style;
+mod styled_text;
 mod text;
 
-pub use style::{Glow, Gradient, Outline, Shadow, StyledText, TextStyle};
+pub use style::{Glow, GlyphColoring, Outline, Shadow, TextStyle};
+pub use styled_text::StyledText;
 pub use text::Text;
 
 pub struct Glyph {
@@ -38,6 +40,7 @@ impl Rect {
     }
 }
 
+/// RGBA color.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Color(pub glam::Vec4);
 
@@ -82,42 +85,4 @@ impl Color {
     pub fn with_alpha(self, a: f32) -> Self {
         Self(glam::vec4(self.0.x, self.0.y, self.0.z, a))
     }
-}
-
-#[derive(bytemuck::Pod, bytemuck::Zeroable, Clone, Copy)]
-#[repr(C)]
-pub(crate) struct VertexDataRasterized {
-    pub uvw: glam::Vec3,
-    pub screen_pos: glam::Vec2,
-}
-
-#[derive(bytemuck::Pod, bytemuck::Zeroable, Clone, Copy)]
-#[repr(C)]
-pub(crate) struct VertexDataMsdf {
-    pub uvw: glam::Vec3,
-    pub screen_pos: glam::Vec2,
-    pub em_size: f32,
-}
-
-/// Per-vertex attributes emitted by an [`EffectEncoder`]: storage-buffer index of the effect
-/// applied to this vertex and the normalised gradient position.
-#[derive(bytemuck::Pod, bytemuck::Zeroable, Clone, Copy)]
-#[repr(C)]
-pub(crate) struct EffectVertex {
-    pub effect_index: u32,
-    pub gradient_pos: glam::Vec2,
-}
-
-// fixme: All fields are pub(crate) and must be accessed by getter functions (we don't allow user
-// to muate this struct)
-/// A glyph that has been placed during [`MeshEncoder::encode`] and is available for
-/// [`EffectEncoder`]s to iterate over in a second pass.
-#[derive(Clone, Copy)]
-pub struct DecodedGlyph {
-    pub em_size: f32,
-    pub text_id: u64,
-    pub glyph_index_in_text: usize,
-    pub total_glyphs_in_text: usize,
-    pub glyph_rect: Rect,
-    pub text_rect: Rect,
 }

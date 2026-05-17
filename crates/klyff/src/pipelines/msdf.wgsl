@@ -102,28 +102,3 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
     col.a = col.a * alpha;
     return col;
 }
-
-@fragment
-fn fs_discarding(in: VertexOutput) -> @location(0) vec4f {
-    let effect = effects[in.effect_index];
-
-    let s = sample_atlas(in.uvw);
-    let msdf = mix(median(s.r, s.g, s.b), s.a, effect.roundness);
-    let dist = color_to_dist(msdf, in.em_size);
-    let alpha = msdf_coverage(dist, effect, in.em_size);
-    if alpha <= 0.0 { discard; }
-    var col = effect_color(effect, in.gradient_pos);
-    col.a = col.a * alpha;
-    return col;
-}
-
-@fragment
-fn fs_stencil_pass(in: VertexOutput) -> @location(0) vec4f {
-    let effect = effects[in.effect_index];
-    let s = sample_atlas(in.uvw);
-    let msdf = mix(median(s.r, s.g, s.b), s.a, effect.roundness);
-    let dist = color_to_dist(msdf, in.em_size);
-    let alpha = msdf_coverage(dist, effect, in.em_size);
-    if alpha <= 0.0 { discard; }
-    return vec4f(0.0);
-}

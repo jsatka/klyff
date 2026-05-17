@@ -154,7 +154,7 @@ impl TextureAtlas {
     ///
     /// # Parameters
     /// - `key`: Identifier of the glyph.
-    /// - `font`: Font data. Retrieve it from cosmic_text's [`cosmic_text::FontSystem`].
+    /// - `font`: Font data. Construct one from cosmic_text's [`cosmic_text::FontSystem`].
     /// - `generator`: Cached MSDF generator.
     /// - `padding_request`: Override atlas padding `(x, y)` for distance-field glyphs.
     ///   `None` uses the atlas default.  A glyph already cached with larger padding can be
