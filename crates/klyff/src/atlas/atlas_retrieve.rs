@@ -1,10 +1,15 @@
 use klyff_msdf::MsdfGenerator;
 use skrifa::MetadataProvider;
+pub use skrifa::outline::DrawError;
 
 use super::atlas::{GlyphCacheKey, GlyphCacheValue};
 use crate::Rect;
 
 use super::TextureAtlas;
+
+/// Unused texels reserved between adjacent glyph allocations, these pixels are never written to.
+/// Avoids artifacts around the border of each glyph rect.
+const ATLAS_GUTTER: usize = 1;
 
 // Input
 
@@ -43,11 +48,15 @@ impl GlyphKey {
 
 /// Contains and identify a unique font.
 pub struct FontData {
-    pub font: std::sync::Arc<cosmic_text::Font>,
-    pub face_index: u32,
+    font: std::sync::Arc<cosmic_text::Font>,
+    face_index: u32,
 }
 
 impl FontData {
+    pub fn new(font: std::sync::Arc<cosmic_text::Font>, face_index: u32) -> Self {
+        Self { font, face_index }
+    }
+
     pub fn from_glyph(
         font_system: &mut cosmic_text::FontSystem,
         glyph: &cosmic_text::LayoutGlyph,
@@ -125,7 +134,7 @@ impl AtlasRegion {
 pub enum WriteGlyphError {
     OutOfAtlasSpace,
     InvalidFontData,
-    GetOutlineError(skrifa::outline::DrawError),
+    GetOutlineError(DrawError),
 }
 
 impl std::fmt::Display for WriteGlyphError {
@@ -264,8 +273,8 @@ impl TextureAtlas {
                 );
 
                 let bytes = outline.generate_mtsdf(klyff_msdf::AtlasRegionSize {
-                    width,
-                    height,
+                    inner_width,
+                    inner_height,
                     padding_x: req_px.0,
                     padding_y: req_px.1,
                 });
@@ -316,12 +325,12 @@ impl TextureAtlas {
                     return Ok(CachedGlyph::EmptyGlyph);
                 };
                 let mut context = swash::scale::ScaleContext::new();
-                let Some(image) = context
-                    .builder(swash_ref)
-                    .size(key.font_size())
-                    .build()
-                    .scale_color_bitmap(key.id, swash::scale::StrikeWith::BestFit)
-                else {
+                let mut scaler = context.builder(swash_ref).size(key.font_size()).build();
+                let Some(image) = swash::scale::Render::new(&[
+                    swash::scale::Source::ColorOutline(0),
+                    swash::scale::Source::ColorBitmap(swash::scale::StrikeWith::BestFit),
+                ])
+                .render(&mut scaler, key.id) else {
                     log::warn!("Glyph {key:?} can not be rasterized.");
                     self.empty_glyphs.insert((key.font, key.id.into()));
                     return Ok(CachedGlyph::EmptyGlyph);
@@ -341,7 +350,7 @@ impl TextureAtlas {
                 };
 
                 let (region, alloc_id) = self
-                    .try_allocate(device, encoder, (width, height), (width, height))
+                    .try_allocate(device, encoder, (width, height), (0, 0))
                     .ok_or_else(|| WriteGlyphError::OutOfAtlasSpace)?;
                 self.cache.insert(
                     unsized_key,
@@ -413,8 +422,8 @@ impl TextureAtlas {
         // Reserve a gutter of unwritten texels around each allocation so linear
         // sampling at a glyph's UV edge never reaches a neighbour. The region we
         // record (and that UVs are built from) covers only the inner `width`/`height`.
-        let alloc_w = width + super::ATLAS_GUTTER;
-        let alloc_h = height + super::ATLAS_GUTTER;
+        let alloc_w = width + ATLAS_GUTTER;
+        let alloc_h = height + ATLAS_GUTTER;
         loop {
             for (layer, allocator) in self.allocators.iter_mut().enumerate() {
                 if let Some(allocation) =

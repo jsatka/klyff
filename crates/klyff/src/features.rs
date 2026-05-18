@@ -9,10 +9,15 @@ bitflags::bitflags! {
     /// ignored.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct Features: u32 {
+        /// Enable outer stroke drawing step.
         const STROKE_OUT = 1 << 0;
+        /// Enable inner stroke drawing step.
         const STROKE_IN = 1 << 1;
+        /// Enable outer glow drawing step.
         const GLOW_OUT = 1 << 2;
+        /// Enable inner glow drawing step.
         const GLOW_IN = 1 << 3;
+        /// Enable shadow drawing step.
         const SHADOW = 1 << 4;
     }
 }

@@ -12,11 +12,10 @@ use wgpu::util::DeviceExt as _;
 
 use crate::{Rect, TextureAtlas};
 
-// fixme: All fields are pub(crate) and must be accessed by getter functions (we don't allow user
-// to muate this struct)
-/// A glyph that has been placed during [`MeshEncoder::encode`] and is available for
+/// A glyph that has been processed during [`MeshEncoder::encode`] and is available for
 /// [`EffectEncoder`]s to iterate over in a second pass.
 #[derive(Clone, Copy)]
+#[non_exhaustive]
 pub struct DecodedGlyph {
     pub em_size: f32,
     pub text_id: u64,

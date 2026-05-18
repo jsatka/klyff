@@ -11,7 +11,7 @@ use winit::{
 };
 
 fn main() {
-    env_logger::init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let event_loop = EventLoop::new().unwrap();
     event_loop.run_app(&mut App::default()).unwrap();
 }
@@ -129,7 +129,7 @@ impl State {
             klyff::TextRenderer::with_styling(Features::all(), &device, surface_format);
         let atlas = klyff::TextureAtlas::new(&device, klyff::TextureAtlasDescriptor::default());
 
-        let mut font_system = klyff::cosmic_text::FontSystem::new();
+        let mut font_system = make_font_system();
         let text = build_text(&mut font_system, size.width as f32, size.height as f32);
 
         Self {
@@ -209,6 +209,14 @@ impl State {
 // Text setup
 // ---------------------------------------------------------------------------
 
+fn make_font_system() -> klyff::cosmic_text::FontSystem {
+    let mut db = klyff::fontdb::Database::new();
+    db.load_font_data(include_bytes!("../../../fonts/OpenSans-Regular.ttf").to_vec());
+    db.load_font_data(include_bytes!("../../../fonts/Allkin-Regular.ttf").to_vec());
+    db.load_font_data(include_bytes!("../../../fonts/NotoColorEmoji.ttf").to_vec());
+    klyff::cosmic_text::FontSystem::new_with_locale_and_db("en-US".to_string(), db)
+}
+
 fn build_text(
     font_system: &mut klyff::cosmic_text::FontSystem,
     width: f32,
@@ -221,8 +229,8 @@ fn build_text(
     buffer.set_size(font_system, Some(width), Some(height));
     buffer.set_text(
         font_system,
-        "klyff text rendering",
-        &Attrs::new().family(Family::SansSerif),
+        "klyff text rendering 💁👌🎍😍 ",
+        &Attrs::new().family(Family::Name("Open Sans")),
         Shaping::Advanced,
         None,
     );

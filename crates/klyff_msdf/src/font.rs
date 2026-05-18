@@ -1,14 +1,14 @@
 use crate::{Aabb, SegmentCollector};
 
 #[derive(Debug, Clone)]
-pub enum ReadGlyphOutlineError<Inner> {
+pub enum ReadGlyphOutlineError<Inner: std::error::Error> {
     NotFound,
     ShouldRasterize,
     EmptyGlyph,
     Other(Inner),
 }
 
-impl<Inner: std::fmt::Display> std::fmt::Display for ReadGlyphOutlineError<Inner> {
+impl<Inner: std::error::Error> std::fmt::Display for ReadGlyphOutlineError<Inner> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ReadGlyphOutlineError::NotFound => write!(f, "Requested glyph was not found in font."),
@@ -19,7 +19,7 @@ impl<Inner: std::fmt::Display> std::fmt::Display for ReadGlyphOutlineError<Inner
                 )
             }
             ReadGlyphOutlineError::EmptyGlyph => write!(f, "Requested glyph is empty."),
-            ReadGlyphOutlineError::Other(e) => e.fmt(f),
+            ReadGlyphOutlineError::Other(e) => std::fmt::Display::fmt(e, f),
         }
     }
 }
@@ -28,7 +28,7 @@ impl<Inner: std::error::Error> std::error::Error for ReadGlyphOutlineError<Inner
 /// Represents font data sources.
 pub trait OutlineProvider {
     /// Provider-specific error when font data can not be decoded.
-    type ReadFontError;
+    type ReadFontError: std::error::Error;
 
     /// Get the length in font unit corresponding to 1 em.
     fn length_per_em(&self) -> f32;
@@ -78,6 +78,24 @@ impl<'a> OutlineProvider for SkrifaOutlineProvider<'a> {
         let outlines = self.font.outline_glyphs();
         let font = &self.font;
 
+        if let Ok(colr) = font.colr()
+            && (colr.v0_base_glyph(self.glyph_id).is_ok_and(|x| x.is_some())
+                || colr.v1_base_glyph(self.glyph_id).is_ok_and(|x| x.is_some()))
+        {
+            return Err(ReadGlyphOutlineError::ShouldRasterize);
+        }
+        if let Ok(svg) = font.svg()
+            && svg.glyph_data(self.glyph_id).is_ok_and(|x| x.is_some())
+        {
+            return Err(ReadGlyphOutlineError::ShouldRasterize);
+        }
+        if font
+            .bitmap_strikes()
+            .glyph_for_size(skrifa::prelude::Size::unscaled(), self.glyph_id)
+            .is_some()
+        {
+            return Err(ReadGlyphOutlineError::ShouldRasterize);
+        }
         let (Some(glyph), Some(bound)) = (
             outlines.get(self.glyph_id),
             font.glyph_metrics(
@@ -86,24 +104,6 @@ impl<'a> OutlineProvider for SkrifaOutlineProvider<'a> {
             )
             .bounds(self.glyph_id),
         ) else {
-            if let Ok(colr) = font.colr()
-                && (colr.v0_base_glyph(self.glyph_id).is_ok_and(|x| x.is_some())
-                    || colr.v1_base_glyph(self.glyph_id).is_ok_and(|x| x.is_some()))
-            {
-                return Err(ReadGlyphOutlineError::ShouldRasterize);
-            }
-            if let Ok(svg) = font.svg()
-                && svg.glyph_data(self.glyph_id).is_ok_and(|x| x.is_some())
-            {
-                return Err(ReadGlyphOutlineError::ShouldRasterize);
-            }
-            if font
-                .bitmap_strikes()
-                .glyph_for_size(skrifa::prelude::Size::unscaled(), self.glyph_id)
-                .is_some()
-            {
-                return Err(ReadGlyphOutlineError::ShouldRasterize);
-            }
             return Err(ReadGlyphOutlineError::NotFound);
         };
 

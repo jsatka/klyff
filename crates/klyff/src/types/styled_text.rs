@@ -1,6 +1,10 @@
+use crate::DecodedGlyph;
+
 use super::{Rect, Text, TextStyle};
 
 /// A text with styling.
+///
+/// Note that styles that are not enabled in [`crate::Features`] are ignored.
 pub struct StyledText {
     pub(crate) text: Text,
     pub(crate) style: TextStyle,
@@ -10,7 +14,10 @@ pub struct StyledText {
     /// When `None`, `text.region` is used instead.  Set this explicitly when multiple
     /// `StyledText` objects should share a single gradient that spans all of them.
     pub(crate) gradient_region: Option<Rect>,
+    pub(crate) per_glyph_styling: Option<GlyphStyleMap>,
 }
+
+pub type GlyphStyleMap = Box<dyn Fn(DecodedGlyph, TextStyle) -> TextStyle>;
 
 impl StyledText {
     /// Creates a new styled text.
@@ -22,6 +29,7 @@ impl StyledText {
             text,
             style,
             gradient_region: None,
+            per_glyph_styling: None,
         }
     }
 
@@ -79,6 +87,7 @@ impl From<Text> for StyledText {
             text: t,
             style: TextStyle::default(),
             gradient_region: None,
+            per_glyph_styling: None,
         }
     }
 }

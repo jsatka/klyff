@@ -76,10 +76,64 @@ impl MeshEncoder {
         }
     }
 
-    /// Decoded glyphs produced during the last call to [`Self::encode`]. The same slice can be
-    /// fed to any number of [`EffectEncoder`]s afterwards.
+    pub fn msdf_vertex_buffer_layout() -> wgpu::VertexBufferLayout<'static> {
+        const MSDF_MESH_ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
+            // uvw
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x3,
+                offset: 0,
+                shader_location: 0,
+            },
+            // screen_pos
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x2,
+                offset: 12,
+                shader_location: 1,
+            },
+            // em_size
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32,
+                offset: 20,
+                shader_location: 2,
+            },
+        ];
+
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<VertexDataMsdf>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &MSDF_MESH_ATTRIBUTES,
+        }
+    }
+
+    pub fn rasterized_vertex_buffer_layout() -> wgpu::VertexBufferLayout<'static> {
+        const RASTERIZED_MESH_ATTRIBUTES: [wgpu::VertexAttribute; 2] = [
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x3,
+                offset: 0,
+                shader_location: 0,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x2,
+                offset: 12,
+                shader_location: 1,
+            },
+        ];
+
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<VertexDataRasterized>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &RASTERIZED_MESH_ATTRIBUTES,
+        }
+    }
+
+    /// Decoded glyphs produced during the last call to [`Self::encode`].
     pub fn decoded_glyphs_msdf(&self) -> &[DecodedGlyph] {
         &self.decoded_glyphs_msdf
+    }
+
+    /// Decoded glyphs produced during the last call to [`Self::encode`].
+    pub fn decoded_glyphs_rasterized(&self) -> &[DecodedGlyph] {
+        &self.decoded_glyphs_rasterized
     }
 
     pub fn msdf_index_count(&self) -> u32 {
@@ -118,6 +172,7 @@ impl MeshEncoder {
         self.rasterized_vertex_write.clear();
         self.rasterized_index_write.clear();
         self.decoded_glyphs_msdf.clear();
+        self.decoded_glyphs_rasterized.clear();
 
         let mut msdf_vertex_idx: u16 = 0;
         let mut rasterized_vertex_idx: u16 = 0;
@@ -127,6 +182,8 @@ impl MeshEncoder {
             let mut glyph_index = 0;
             for layout_run in text.text_buffer.layout_runs() {
                 for glyph in layout_run.glyphs {
+                    let em_size = glyph.font_size * text.scale;
+
                     let Some(font_data) = FontData::from_glyph(ctx.font_system, glyph) else {
                         // todo: do not spam log every frame
                         log::warn!("Font {:?} not found, skipping glyph", glyph.font_id);
@@ -214,7 +271,18 @@ impl MeshEncoder {
                         )
                     };
 
-                    let em_size = glyph.font_size * text.scale;
+                    let mut decoded_glyph = DecodedGlyph {
+                        glyph_rect: rect,
+                        text_id: text.id,
+                        glyph_index_in_text: glyph_index,
+                        total_glyphs_in_text: 0,
+                        text_rect: text.region,
+                        em_size,
+                    };
+                    if let Some(map) = text.per_glyph_transform.as_ref() {
+                        map(&mut decoded_glyph);
+                    }
+
                     let uvws = [
                         glam::vec3(uv.min.x, uv.min.y, region.layer as f32),
                         glam::vec3(uv.min.x, uv.max.y, region.layer as f32),
@@ -227,15 +295,6 @@ impl MeshEncoder {
                         glam::vec2(rect.max.x, rect.min.y),
                         glam::vec2(rect.max.x, rect.max.y),
                     ];
-
-                    let decoded_glyph = DecodedGlyph {
-                        glyph_rect: rect,
-                        text_id: text.id,
-                        glyph_index_in_text: glyph_index,
-                        total_glyphs_in_text: 0,
-                        text_rect: text.region,
-                        em_size,
-                    };
                     if is_msdf {
                         for (uvw, screen_pos) in std::iter::zip(uvws, positions) {
                             let vertex = VertexDataMsdf {

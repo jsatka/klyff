@@ -68,6 +68,9 @@ impl TextRenderer {
 
     /// Creates a renderer that draws styled text.
     ///
+    /// Glyph styling only works for glyphs with single-color outlined glyphs. Bitmap glyphs,
+    /// Colored glyphs are rasterized and can not be drawn with styling.
+    ///
     /// Each component of the styled text is drawn in one separate draw call, back to front
     /// (shadow -> outer glow -> outer stroke -> body -> inner stroke -> inner glow).
     pub fn with_styling(

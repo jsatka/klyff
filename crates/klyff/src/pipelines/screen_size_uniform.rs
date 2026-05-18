@@ -9,7 +9,7 @@ pub struct ScreenSizeUniform {
 impl ScreenSizeUniform {
     /// Constructs a new instance, creating necessary wgpu resources on the provided wgpu device.
     pub fn new(device: &wgpu::Device) -> Self {
-        let uniform_bind_group_layout = super::pipeline::uniform_bind_group_layout(device);
+        let uniform_bind_group_layout = Self::bind_group_layout(device);
         let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("klyff uniform buffer"),
             size: 8,
@@ -30,6 +30,22 @@ impl ScreenSizeUniform {
             uniform_bind_group,
             uniform_buf,
         }
+    }
+
+    pub fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("klyff uniform bind group layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        })
     }
 
     /// The uniform bind group layout, useful for pipeline creation.

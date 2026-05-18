@@ -16,7 +16,7 @@ pub struct MsdfGenerator {
     cached_nodes: Vec<BvhNode>,
     cached_color: Vec<u8>,
     intersect_remove_state: IntersectRemoveState,
-    segment_split_at_deviation: f32,
+    segment_deviation_threshold: f32,
 }
 
 impl MsdfGenerator {
@@ -27,7 +27,7 @@ impl MsdfGenerator {
             cached_nodes: vec![],
             cached_color: vec![],
             intersect_remove_state: Default::default(),
-            segment_split_at_deviation: 0.05,
+            segment_deviation_threshold: 0.05,
         }
     }
 
@@ -47,10 +47,9 @@ impl MsdfGenerator {
     ///
     /// Bezier curve is recursively split until each segment is flat enough, i.e its deviation is
     /// smaller than the value provided in this method.
-    pub fn set_segment_deviation_threshold(mut self, em_ratio: f32) -> Self {
+    pub fn set_segment_deviation_threshold(&mut self, em_ratio: f32) {
         assert!(em_ratio > 0.);
-        self.segment_split_at_deviation = em_ratio;
-        self
+        self.segment_deviation_threshold = em_ratio;
     }
 
     /// Reads outline data of a single glyph.
@@ -96,7 +95,7 @@ impl MsdfGenerator {
 
         let mut collector = SegmentCollector::new(
             &mut self.cached_segment_vec,
-            em_size * self.segment_split_at_deviation,
+            em_size * self.segment_deviation_threshold,
         );
         let bound = provider.collect_outline(&mut collector)?;
         if self.cached_segment_vec.is_empty() {
@@ -134,16 +133,32 @@ pub struct GlyphOutline<'a> {
 }
 
 /// Region of a texture atlas.
-#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// The total region uploaded to the atlas is `inner_width + padding_x * 2`
+/// wide and `inner_height + padding_y * 2` tall. The inner region holds the
+/// glyph; the padding around it carries extra signed-distance information.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AtlasRegionSize {
-    /// Width of the region.
-    pub width: usize,
-    /// Height of the region.
-    pub height: usize,
-    /// Padding of the region in the x axis. Must be smaller than `width` / 2
+    /// Width of the inner (glyph) region, in pixels.
+    pub inner_width: usize,
+    /// Height of the inner (glyph) region, in pixels.
+    pub inner_height: usize,
+    /// Padding around the inner region on the x axis, in pixels.
     pub padding_x: usize,
-    /// Padding of the region in the y axis. Must be smaller than `height` / 2
+    /// Padding around the inner region on the y axis, in pixels.
     pub padding_y: usize,
+}
+
+impl AtlasRegionSize {
+    /// Total width of the region (inner + padding on both sides).
+    pub fn total_width(&self) -> usize {
+        self.inner_width + self.padding_x * 2
+    }
+
+    /// Total height of the region (inner + padding on both sides).
+    pub fn total_height(&self) -> usize {
+        self.inner_height + self.padding_y * 2
+    }
 }
 
 impl<'a> GlyphOutline<'a> {
@@ -194,20 +209,20 @@ impl<'a> GlyphOutline<'a> {
     /// # Returns
     /// The raw bytes data in row-major, RGB format (indexed by `(x + y * width) * 3`).
     pub fn generate_msdf(&mut self, size: AtlasRegionSize, pixel_format: MsdfPixelFormat) -> &[u8] {
+        let total_w = size.total_width();
+        let total_h = size.total_height();
         self.generator
             .cached_color
-            .resize(size.width * size.height * pixel_format.bytes_per_pixel(), 0);
+            .resize(total_w * total_h * pixel_format.bytes_per_pixel(), 0);
         self.generator.cached_color.fill(0);
 
         let bound = self.bound;
         let bound_size = self.bound.max - self.bound.min;
-        for x in 0..size.width {
-            let xt =
-                (x as f32 + 0.5 - size.padding_x as f32) / (size.width - size.padding_x * 2) as f32;
+        for x in 0..total_w {
+            let xt = (x as f32 + 0.5 - size.padding_x as f32) / size.inner_width as f32;
             let xbound = bound.min.x + bound_size.x * xt;
-            for y in 0..size.height {
-                let yt = (y as f32 + 0.5 - size.padding_y as f32)
-                    / (size.height - size.padding_y * 2) as f32;
+            for y in 0..total_h {
+                let yt = (y as f32 + 0.5 - size.padding_y as f32) / size.inner_height as f32;
                 let ybound = bound.min.y + bound_size.y * yt;
                 let pos = glam::vec2(xbound, ybound);
                 let dists = msdf_bvh(
@@ -217,8 +232,7 @@ impl<'a> GlyphOutline<'a> {
                     self.em_size,
                 );
 
-                let offset =
-                    ((size.height - y - 1) * size.width + x) * pixel_format.bytes_per_pixel();
+                let offset = ((total_h - y - 1) * total_w + x) * pixel_format.bytes_per_pixel();
                 pixel_format.write(
                     &mut self.generator.cached_color,
                     offset,
@@ -229,7 +243,7 @@ impl<'a> GlyphOutline<'a> {
             }
         }
 
-        collision_correct(&mut self.generator.cached_color, size.width, size.height, 3);
+        collision_correct(&mut self.generator.cached_color, total_w, total_h, 3);
 
         &self.generator.cached_color
     }
@@ -242,20 +256,18 @@ impl<'a> GlyphOutline<'a> {
     /// # Returns
     /// The raw bytes data in row-major, RGBA format (indexed by `(x + y * width) * 4`).
     pub fn generate_mtsdf(&mut self, size: AtlasRegionSize) -> &[u8] {
-        self.generator
-            .cached_color
-            .resize(size.width * size.height * 4, 0);
+        let total_w = size.total_width();
+        let total_h = size.total_height();
+        self.generator.cached_color.resize(total_w * total_h * 4, 0);
         self.generator.cached_color.fill(0);
 
         let bound = self.bound;
         let bound_size = self.bound.max - self.bound.min;
-        for x in 0..size.width {
-            let xt =
-                (x as f32 + 0.5 - size.padding_x as f32) / (size.width - size.padding_x * 2) as f32;
+        for x in 0..total_w {
+            let xt = (x as f32 + 0.5 - size.padding_x as f32) / size.inner_width as f32;
             let xbound = bound.min.x + bound_size.x * xt;
-            for y in 0..size.height {
-                let yt = (y as f32 + 0.5 - size.padding_y as f32)
-                    / (size.height - size.padding_y * 2) as f32;
+            for y in 0..total_h {
+                let yt = (y as f32 + 0.5 - size.padding_y as f32) / size.inner_height as f32;
                 let ybound = bound.min.y + bound_size.y * yt;
                 let pos = glam::vec2(xbound, ybound);
                 let color = mtsdf_bvh(
@@ -265,7 +277,7 @@ impl<'a> GlyphOutline<'a> {
                     self.em_size,
                 );
 
-                let offset = ((size.height - y - 1) * size.width + x) * 4;
+                let offset = ((total_h - y - 1) * total_w + x) * 4;
                 self.generator.cached_color[offset] = color[0];
                 self.generator.cached_color[offset + 1] = color[1];
                 self.generator.cached_color[offset + 2] = color[2];
@@ -273,7 +285,7 @@ impl<'a> GlyphOutline<'a> {
             }
         }
 
-        collision_correct(&mut self.generator.cached_color, size.width, size.height, 4);
+        collision_correct(&mut self.generator.cached_color, total_w, total_h, 4);
 
         &self.generator.cached_color
     }

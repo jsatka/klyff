@@ -40,15 +40,15 @@ pub fn compare_font_render(
         }
     };
     let size = AtlasRegionSize {
-        width: (outline.width_em() * PPEM).round() as usize + PADDING_X * 2,
-        height: (outline.height_em() * PPEM).round() as usize + PADDING_Y * 2,
+        inner_width: (outline.width_em() * PPEM).round() as usize,
+        inner_height: (outline.height_em() * PPEM).round() as usize,
         padding_x: PADDING_X,
         padding_y: PADDING_Y,
     };
-    let width = size.width;
-    let height = size.height;
-    let inner_width = size.width - size.padding_x * 2;
-    let inner_height = size.height - size.padding_y * 2;
+    let width = size.total_width();
+    let height = size.total_height();
+    let inner_width = size.inner_width;
+    let inner_height = size.inner_height;
 
     let msdf_bytes = outline.generate_msdf(size, klyff_msdf::MsdfPixelFormat::PackedRgb8);
     let msdf_source_image =
@@ -66,8 +66,8 @@ pub fn compare_font_render(
 
     let msdf_content = {
         let mut data = vec![0; inner_width * inner_height];
-        for (j, y) in (size.padding_y..size.height - size.padding_y).enumerate() {
-            for (i, x) in (size.padding_x..size.width - size.padding_x).enumerate() {
+        for (j, y) in (size.padding_y..size.padding_y + inner_height).enumerate() {
+            for (i, x) in (size.padding_x..size.padding_x + inner_width).enumerate() {
                 let [r, g, b] = image::imageops::sample_bilinear(
                     &msdf_source_image,
                     (x as f32 + 0.5) / (width as f32),
@@ -86,8 +86,8 @@ pub fn compare_font_render(
     let (mtsdf_pseudo_content, mtsdf_true_content) = {
         let mut pseudo = vec![0; inner_width * inner_height];
         let mut true_dist = vec![0; inner_width * inner_height];
-        for (j, y) in (size.padding_y..size.height - size.padding_y).enumerate() {
-            for (i, x) in (size.padding_x..size.width - size.padding_x).enumerate() {
+        for (j, y) in (size.padding_y..size.padding_y + inner_height).enumerate() {
+            for (i, x) in (size.padding_x..size.padding_x + inner_width).enumerate() {
                 let [r, g, b, a] = image::imageops::sample_bilinear(
                     &mtsdf_source_image,
                     (x as f32 + 0.5) / (width as f32),

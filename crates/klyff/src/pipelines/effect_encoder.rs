@@ -85,8 +85,8 @@ pub struct EffectEncoder {
     content_write: Vec<u8>,
     index_lookup: Vec<GlyphEffect>,
 
-    index_of_glyph_buffer: wgpu::Buffer,
-    index_of_glyph_write: Vec<u8>,
+    effect_index_buffer: wgpu::Buffer,
+    effect_index_write: Vec<u8>,
 
     bind_group_layout: wgpu::BindGroupLayout,
     bind_group: wgpu::BindGroup,
@@ -94,14 +94,14 @@ pub struct EffectEncoder {
 
 impl EffectEncoder {
     pub fn new(device: &wgpu::Device) -> Self {
-        let bind_group_layout = super::pipeline::storage_bind_group_layout(device);
+        let bind_group_layout = Self::storage_bind_group_layout(device);
         let content_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("klyff glyph effect storage buffer"),
             size: DEFAULT_BUFFER_SIZE,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let index_of_glyph_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        let effect_index_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("klyff effect index of glyph buffer"),
             size: DEFAULT_BUFFER_SIZE,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
@@ -112,19 +112,58 @@ impl EffectEncoder {
             content_buffer,
             content_write: Vec::new(),
             index_lookup: Vec::new(),
-            index_of_glyph_buffer,
-            index_of_glyph_write: Vec::new(),
+            effect_index_buffer,
+            effect_index_write: Vec::new(),
             bind_group_layout,
             bind_group,
         }
     }
 
-    pub fn bind_group(&self) -> &wgpu::BindGroup {
+    pub(crate) fn storage_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("klyff glyph effect storage buffer layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        })
+    }
+
+    pub(crate) fn effect_index_buffer_layout() -> wgpu::VertexBufferLayout<'static> {
+        const MSDF_EFFECT_ATTRIBUTES: [wgpu::VertexAttribute; 2] = [
+            // effect_index
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint32,
+                offset: 0,
+                shader_location: 3,
+            },
+            // gradient_pos
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x2,
+                offset: 4,
+                shader_location: 4,
+            },
+        ];
+
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<EffectVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &MSDF_EFFECT_ATTRIBUTES,
+        }
+    }
+
+    pub fn storage_bind_group(&self) -> &wgpu::BindGroup {
         &self.bind_group
     }
 
-    pub fn index_of_glyph_buffer(&self) -> &wgpu::Buffer {
-        &self.index_of_glyph_buffer
+    pub fn effect_index_buffer(&self) -> &wgpu::Buffer {
+        &self.effect_index_buffer
     }
 
     /// Encode effect data for every MSDF glyph by pairing each decoded glyph with its [`GlyphEffect`].
@@ -135,7 +174,7 @@ impl EffectEncoder {
         mut glyph_effect_map: impl FnMut(DecodedGlyph) -> GlyphEffect,
     ) {
         self.content_write.clear();
-        self.index_of_glyph_write.clear();
+        self.effect_index_write.clear();
         self.index_lookup.clear();
 
         for decoded_glyph in mesh_encoder.decoded_glyphs_msdf() {
@@ -167,7 +206,7 @@ impl EffectEncoder {
                     (corner.x - region.min.x) / rw,
                     (corner.y - region.min.y) / rh,
                 );
-                self.index_of_glyph_write
+                self.effect_index_write
                     .extend(bytemuck::bytes_of(&EffectVertex {
                         effect_index: index,
                         gradient_pos,
@@ -198,8 +237,8 @@ impl EffectEncoder {
         upload_buf(
             ctx.device,
             ctx.queue,
-            &mut self.index_of_glyph_buffer,
-            &self.index_of_glyph_write,
+            &mut self.effect_index_buffer,
+            &self.effect_index_write,
             wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             "klyff effect vertex buffer",
         );

@@ -29,5 +29,10 @@ fn vs_main(in: VertexInput) -> VertexOutput {
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let layer = i32(in.uvw.z);
-    return textureSample(atlas, atlas_sampler, in.uvw.xy, layer);
+    let sampled = textureSample(atlas, atlas_sampler, in.uvw.xy, layer);
+    // Glyph bitmaps in the atlas (Rgba8Unorm) are sRGB-encoded color values.
+    // The render target is sRGB and re-encodes on store, so we must decode
+    // to linear here. Gamma 2.2 matches the convention in `Color::from_srgb8`.
+    let linear_rgb = pow(sampled.rgb, vec3<f32>(2.2));
+    return vec4<f32>(linear_rgb, sampled.a);
 }

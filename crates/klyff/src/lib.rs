@@ -17,5 +17,6 @@ pub use pipelines::{
 };
 pub use renderer::TextRenderer;
 pub use types::{
-    Color, Glow, Glyph, GlyphColoring, Outline, Rect, Shadow, StyledText, Text, TextStyle,
+    Color, Glow, GlyphColoring, GlyphMap, GlyphStyleMap, Outline, Rect, Shadow, StyledText, Text,
+    TextStyle,
 };

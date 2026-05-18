@@ -3,15 +3,8 @@ mod styled_text;
 mod text;
 
 pub use style::{Glow, GlyphColoring, Outline, Shadow, TextStyle};
-pub use styled_text::StyledText;
-pub use text::Text;
-
-pub struct Glyph {
-    pub rect: Rect,
-    pub uv: Rect,
-    pub layer: u32,
-    pub style_override: Option<TextStyle>,
-}
+pub use styled_text::{GlyphStyleMap, StyledText};
+pub use text::{GlyphMap, Text};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {

@@ -1,88 +1,5 @@
-use super::effect_encoder::EffectVertex;
-use super::mesh_encoder::{VertexDataMsdf, VertexDataRasterized};
 use super::screen_size_uniform::ScreenSizeUniform;
 use crate::{MeshEncoder, TextureAtlas, pipelines::EffectEncoder};
-
-const MSDF_MESH_ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
-    // uvw
-    wgpu::VertexAttribute {
-        format: wgpu::VertexFormat::Float32x3,
-        offset: 0,
-        shader_location: 0,
-    },
-    // screen_pos
-    wgpu::VertexAttribute {
-        format: wgpu::VertexFormat::Float32x2,
-        offset: 12,
-        shader_location: 1,
-    },
-    // em_size
-    wgpu::VertexAttribute {
-        format: wgpu::VertexFormat::Float32,
-        offset: 20,
-        shader_location: 2,
-    },
-];
-
-const MSDF_EFFECT_ATTRIBUTES: [wgpu::VertexAttribute; 2] = [
-    // effect_index
-    wgpu::VertexAttribute {
-        format: wgpu::VertexFormat::Uint32,
-        offset: 0,
-        shader_location: 3,
-    },
-    // gradient_pos
-    wgpu::VertexAttribute {
-        format: wgpu::VertexFormat::Float32x2,
-        offset: 4,
-        shader_location: 4,
-    },
-];
-
-const RASTERIZED_ATTRIBUTES: [wgpu::VertexAttribute; 2] = [
-    wgpu::VertexAttribute {
-        format: wgpu::VertexFormat::Float32x3,
-        offset: 0,
-        shader_location: 0,
-    },
-    wgpu::VertexAttribute {
-        format: wgpu::VertexFormat::Float32x2,
-        offset: 12,
-        shader_location: 1,
-    },
-];
-
-pub(crate) fn uniform_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("klyff uniform bind group layout"),
-        entries: &[wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::VERTEX,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        }],
-    })
-}
-
-pub(crate) fn storage_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("klyff glyph effect storage buffer layout"),
-        entries: &[wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Storage { read_only: true },
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        }],
-    })
-}
 
 /// Renders MSDF glyphs encoded by [`MeshEncoder`] + [`EffectEncoder`].
 pub struct MsdfTextPipeline {
@@ -92,18 +9,27 @@ pub struct MsdfTextPipeline {
 impl MsdfTextPipeline {
     /// Builds a pipeline with built-in shader.
     pub fn new(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -> Self {
-        Self::new_and_modify(device, surface_format, |x| x)
+        Self::new_and_modify(device, surface_format, |_| {})
     }
 
+    /// Builds a pipeline and modify the [`wgpu::RenderPipelineDescriptor`] before creating the
+    /// pipeline.
+    ///
+    /// Useful for specifying custom depth, stencil settings, or other fields, however,
+    /// you must be careful when modifying fields related to shader entry point or pipeline layout
+    /// as it may lead to a runtime panic.
+    ///
+    /// If you want to use a custom shader, then maintaining your own [`wgpu::RenderPipeline`] will
+    /// be easier and more flexible.
     pub fn new_and_modify(
         device: &wgpu::Device,
         surface_format: wgpu::TextureFormat,
-        modifer: impl FnOnce(wgpu::RenderPipelineDescriptor<'_>) -> wgpu::RenderPipelineDescriptor<'_>,
+        modifer: impl FnOnce(&mut wgpu::RenderPipelineDescriptor<'_>),
     ) -> Self {
         let shader = device.create_shader_module(wgpu::include_wgsl!("msdf.wgsl"));
         let atlas_bgl = TextureAtlas::bind_group_layout(device);
-        let uniform_bgl = uniform_bind_group_layout(device);
-        let storage_bgl = storage_bind_group_layout(device);
+        let uniform_bgl = ScreenSizeUniform::bind_group_layout(device);
+        let storage_bgl = EffectEncoder::storage_bind_group_layout(device);
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("klyff text pipeline layout"),
@@ -111,23 +37,15 @@ impl MsdfTextPipeline {
             push_constant_ranges: &[],
         });
 
-        let desc = wgpu::RenderPipelineDescriptor {
+        let mut desc = wgpu::RenderPipelineDescriptor {
             label: Some("klyff msdf pipeline"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
                 buffers: &[
-                    wgpu::VertexBufferLayout {
-                        array_stride: std::mem::size_of::<VertexDataMsdf>() as u64,
-                        step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &MSDF_MESH_ATTRIBUTES,
-                    },
-                    wgpu::VertexBufferLayout {
-                        array_stride: std::mem::size_of::<EffectVertex>() as u64,
-                        step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &MSDF_EFFECT_ATTRIBUTES,
-                    },
+                    MeshEncoder::msdf_vertex_buffer_layout(),
+                    EffectEncoder::effect_index_buffer_layout(),
                 ],
                 compilation_options: Default::default(),
             },
@@ -156,7 +74,7 @@ impl MsdfTextPipeline {
             cache: None,
         };
 
-        let desc = modifer(desc);
+        modifer(&mut desc);
 
         Self {
             pipeline: device.create_render_pipeline(&desc),
@@ -178,9 +96,9 @@ impl MsdfTextPipeline {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, atlas.bind_group(), &[]);
         pass.set_bind_group(1, uniform.uniform_bind_group(), &[]);
-        pass.set_bind_group(2, effect.bind_group(), &[]);
+        pass.set_bind_group(2, effect.storage_bind_group(), &[]);
         pass.set_vertex_buffer(0, mesh.msdf_vertex_buffer().slice(..));
-        pass.set_vertex_buffer(1, effect.index_of_glyph_buffer().slice(..));
+        pass.set_vertex_buffer(1, effect.effect_index_buffer().slice(..));
         pass.set_index_buffer(
             mesh.msdf_index_buffer().slice(..),
             wgpu::IndexFormat::Uint16,
@@ -194,16 +112,26 @@ pub struct RasterizedTextPipeline(wgpu::RenderPipeline);
 
 impl RasterizedTextPipeline {
     pub fn new(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -> Self {
-        Self::new_and_modify(device, surface_format, |x| x)
+        Self::new_and_modify(device, surface_format, |_| {})
     }
+
+    /// Builds a pipeline and modify the [`wgpu::RenderPipelineDescriptor`] before creating the
+    /// pipeline.
+    ///
+    /// Useful for specifying custom depth, stencil settings, or other fields, however,
+    /// you must be careful when modifying fields related to shader entry point or pipeline layout
+    /// as it may lead to a runtime panic.
+    ///
+    /// If you want to use a custom shader, then maintaining your own [`wgpu::RenderPipeline`] will
+    /// be easier and more flexible.
     pub fn new_and_modify(
         device: &wgpu::Device,
         surface_format: wgpu::TextureFormat,
-        modify: impl FnOnce(wgpu::RenderPipelineDescriptor) -> wgpu::RenderPipelineDescriptor,
+        modify: impl FnOnce(&mut wgpu::RenderPipelineDescriptor),
     ) -> Self {
         let shader = device.create_shader_module(wgpu::include_wgsl!("rasterized.wgsl"));
         let atlas_bgl = TextureAtlas::bind_group_layout(device);
-        let uniform_bgl = uniform_bind_group_layout(device);
+        let uniform_bgl = ScreenSizeUniform::bind_group_layout(device);
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("klyff text pipeline layout for rasterized glyphs"),
@@ -211,17 +139,13 @@ impl RasterizedTextPipeline {
             push_constant_ranges: &[],
         });
 
-        let desc = wgpu::RenderPipelineDescriptor {
+        let mut desc = wgpu::RenderPipelineDescriptor {
             label: Some("klyff text pipeline for rasterized glyphs"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<VertexDataRasterized>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &RASTERIZED_ATTRIBUTES,
-                }],
+                buffers: &[MeshEncoder::rasterized_vertex_buffer_layout()],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -248,7 +172,7 @@ impl RasterizedTextPipeline {
             multiview: None,
             cache: None,
         };
-        let desc = modify(desc);
+        modify(&mut desc);
         Self(device.create_render_pipeline(&desc))
     }
 

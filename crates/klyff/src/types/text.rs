@@ -1,22 +1,32 @@
-use crate::{Glyph, Rect};
+use crate::{DecodedGlyph, Rect};
 
 /// A text layout and description of where it is on screen.
 ///
-/// Required as input to lower level API such as [`MeshEncoder`]. Higher level API such as
-/// [`TextRenderer`] works with [`StyledText`] instead.
+/// Required as input to lower level API such as [`crate::MeshEncoder`]. Higher level API such as
+/// [`crate::TextRenderer`] works with [`crate::StyledText`] instead.
 pub struct Text {
-    pub(crate) text_buffer: cosmic_text::Buffer,
-    pub(crate) region: Rect,
-    pub(crate) scale: f32,
+    /// Text buffer from cosmic text.
+    pub text_buffer: cosmic_text::Buffer,
+    /// Region to draw the text in.
+    pub region: Rect,
+    /// Size scaling of the text object.
+    pub scale: f32,
     /// User-supplied identifier. Correlates a [`Text`] with its styling when rendered through
     /// [`TextRenderer`]. Must be unique among the `StyledText`s handed to a single
     /// `prepare` call.
-    pub(crate) id: u64,
-    pub(crate) custom_padding: Option<(usize, usize)>,
-    pub(crate) per_glyph_transform: Option<GlyphMap>,
+    pub id: u64,
+    /// Custom padding in the atlas of each glyph of this text.
+    ///
+    /// In the glyph atlas, the rectangle region of each glyph is expanded by some padding
+    /// compared to the actual glyph's geometry. This adds extra distance information in the
+    /// surrounding area of the glyph. Useful for drawing effects like glow or outer stroke.
+    pub custom_padding: Option<(usize, usize)>,
+    /// Glyph transformation closure, added to support custom effect on each glyph such as text
+    /// animation.
+    pub per_glyph_transform: Option<GlyphMap>,
 }
 
-pub type GlyphMap = Box<dyn Fn(Glyph) -> Glyph>;
+pub type GlyphMap = Box<dyn Fn(&mut DecodedGlyph)>;
 
 impl Text {
     /// Creates a new instance of [`Text`].
@@ -59,53 +69,5 @@ impl Text {
     pub fn with_per_glyph_transform(mut self, transform: Option<GlyphMap>) -> Self {
         self.per_glyph_transform = transform;
         self
-    }
-
-    pub fn text_buffer(&self) -> &cosmic_text::Buffer {
-        &self.text_buffer
-    }
-
-    pub fn region(&self) -> Rect {
-        self.region
-    }
-
-    pub fn scale(&self) -> f32 {
-        self.scale
-    }
-
-    pub fn id(&self) -> u64 {
-        self.id
-    }
-
-    pub fn custom_padding(&self) -> Option<(usize, usize)> {
-        self.custom_padding
-    }
-
-    pub fn per_glyph_transform(&self) -> Option<&GlyphMap> {
-        self.per_glyph_transform.as_ref()
-    }
-
-    pub fn text_buffer_mut(&mut self) -> &mut cosmic_text::Buffer {
-        &mut self.text_buffer
-    }
-
-    pub fn region_mut(&mut self) -> &mut Rect {
-        &mut self.region
-    }
-
-    pub fn scale_mut(&mut self) -> &mut f32 {
-        &mut self.scale
-    }
-
-    pub fn id_mut(&mut self) -> &mut u64 {
-        &mut self.id
-    }
-
-    pub fn custom_padding_mut(&mut self) -> &mut Option<(usize, usize)> {
-        &mut self.custom_padding
-    }
-
-    pub fn per_glyph_transform_mut(&mut self) -> Option<&mut GlyphMap> {
-        self.per_glyph_transform.as_mut()
     }
 }
