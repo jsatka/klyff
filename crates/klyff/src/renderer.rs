@@ -6,15 +6,14 @@ use crate::{
     TextureAtlas,
 };
 
-/// A single MSDF sub-pass — a pipeline paired with the effect encoder that feeds it.
+/// A single MSDF sub-pass — the effect encoder that feeds the shared pipeline.
 struct MsdfPass {
-    pipeline: MsdfTextPipeline,
     encoder: EffectEncoder,
     effect_builder: fn(&TextStyle, &DecodedGlyph, Rect) -> GlyphEffect,
 }
 
-/// Pipeline for rendering MSDF path, either single pass or layered multi pass.
-enum MsdfPipeline {
+/// Passes for rendering MSDF path, either single pass or layered multi pass.
+enum MsdfPasses {
     Single(MsdfPass),
     Multi {
         fill: MsdfPass,
@@ -38,7 +37,8 @@ pub struct TextRenderer {
     enabled_features: Features,
     msdf_generator: klyff_msdf::MsdfGenerator,
     mesh_encoder: MeshEncoder,
-    msdf_pipeline: Box<MsdfPipeline>,
+    msdf_passes: Box<MsdfPasses>,
+    msdf_shared_pipeline: MsdfTextPipeline,
     rasterized_pipeline: RasterizedTextPipeline,
     screen_size_uniform: ScreenSizeUniform,
     styles_scratch: HashMap<u64, (TextStyle, Option<Rect>)>,
@@ -49,17 +49,17 @@ impl TextRenderer {
         let mesh_encoder = MeshEncoder::new(device);
         let rasterized_pipeline = RasterizedTextPipeline::new(device, surface_format);
 
-        let pipeline = MsdfTextPipeline::new(device, surface_format);
+        let msdf_shared_pipeline = MsdfTextPipeline::new(device, surface_format);
 
         Self {
             enabled_features: Features::empty(),
             msdf_generator: klyff_msdf::MsdfGenerator::new(),
             mesh_encoder,
-            msdf_pipeline: Box::new(MsdfPipeline::Single(MsdfPass {
-                pipeline,
+            msdf_passes: Box::new(MsdfPasses::Single(MsdfPass {
                 encoder: EffectEncoder::new(device),
                 effect_builder: effect_full,
             })),
+            msdf_shared_pipeline,
             rasterized_pipeline,
             screen_size_uniform: ScreenSizeUniform::new(device),
             styles_scratch: HashMap::new(),
@@ -80,16 +80,16 @@ impl TextRenderer {
     ) -> Self {
         let mesh_encoder = MeshEncoder::new(device);
         let rasterized_pipeline = RasterizedTextPipeline::new(device, surface_format);
+        let msdf_shared_pipeline = MsdfTextPipeline::new(device, surface_format);
 
         let make_pass = |builder: fn(&TextStyle, &DecodedGlyph, Rect) -> GlyphEffect| -> MsdfPass {
             MsdfPass {
-                pipeline: MsdfTextPipeline::new(device, surface_format),
                 encoder: EffectEncoder::new(device),
                 effect_builder: builder,
             }
         };
 
-        let multi = MsdfPipeline::Multi {
+        let multi = MsdfPasses::Multi {
             fill: make_pass(effect_fill),
             stroke_in: features
                 .contains(Features::STROKE_IN)
@@ -112,7 +112,8 @@ impl TextRenderer {
             enabled_features: features,
             msdf_generator: klyff_msdf::MsdfGenerator::new(),
             mesh_encoder,
-            msdf_pipeline: Box::new(multi),
+            msdf_passes: Box::new(multi),
+            msdf_shared_pipeline,
             rasterized_pipeline,
             screen_size_uniform: ScreenSizeUniform::new(device),
             styles_scratch: HashMap::new(),
@@ -160,7 +161,7 @@ impl TextRenderer {
         let mesh_encoder = &self.mesh_encoder;
         let msdf_generator = &mut self.msdf_generator;
 
-        Self::passes_mut(&mut self.msdf_pipeline, |pass| {
+        Self::passes_mut(&mut self.msdf_passes, |pass| {
             let ctx = EncoderContext {
                 atlas,
                 msdf_generator,
@@ -184,9 +185,9 @@ impl TextRenderer {
         self.rasterized_pipeline
             .render(pass, atlas, &self.screen_size_uniform, &self.mesh_encoder);
 
-        match self.msdf_pipeline.as_ref() {
-            MsdfPipeline::Single(p) => {
-                p.pipeline.render(
+        match self.msdf_passes.as_ref() {
+            MsdfPasses::Single(p) => {
+                self.msdf_shared_pipeline.render(
                     pass,
                     atlas,
                     &self.screen_size_uniform,
@@ -194,7 +195,7 @@ impl TextRenderer {
                     &p.encoder,
                 );
             }
-            MsdfPipeline::Multi {
+            MsdfPasses::Multi {
                 fill,
                 stroke_in,
                 glow_in,
@@ -214,7 +215,7 @@ impl TextRenderer {
                 .into_iter()
                 .flatten()
                 {
-                    p.pipeline.render(
+                    self.msdf_shared_pipeline.render(
                         pass,
                         atlas,
                         &self.screen_size_uniform,
@@ -226,10 +227,10 @@ impl TextRenderer {
         }
     }
 
-    fn passes_mut(p: &mut MsdfPipeline, mut f: impl FnMut(&mut MsdfPass)) {
+    fn passes_mut(p: &mut MsdfPasses, mut f: impl FnMut(&mut MsdfPass)) {
         match p {
-            MsdfPipeline::Single(pass) => f(pass),
-            MsdfPipeline::Multi {
+            MsdfPasses::Single(pass) => f(pass),
+            MsdfPasses::Multi {
                 fill,
                 stroke_in,
                 glow_in,
