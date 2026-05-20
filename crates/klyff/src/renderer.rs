@@ -57,7 +57,7 @@ impl TextRenderer {
             mesh_encoder,
             msdf_passes: Box::new(MsdfPasses::Single(MsdfPass {
                 encoder: EffectEncoder::new(device),
-                effect_builder: effect_full,
+                effect_builder: effect_fill,
             })),
             msdf_shared_pipeline,
             rasterized_pipeline,
@@ -262,19 +262,6 @@ impl TextRenderer {
 // Width of the AA transition at a hard edge, in screen-space distance units (pixels).
 const AA: f32 = 1.0;
 
-// Single-pass: full glyph body with AA edge at dist=0.
-fn effect_full(style: &TextStyle, glyph: &DecodedGlyph, gradient_region: Rect) -> GlyphEffect {
-    let em = glyph.em_size.max(1.0);
-    GlyphEffect {
-        render_dist_range: (-AA, em),
-        max_alpha_dist_range: (0.0, em),
-        color: style.color,
-        offset: glam::Vec2::ZERO,
-        gradient_region,
-        roundness: 0.0,
-    }
-}
-
 // Fill pass: glyph body with AA edge.
 fn effect_fill(style: &TextStyle, glyph: &DecodedGlyph, gradient_region: Rect) -> GlyphEffect {
     let em = glyph.em_size.max(1.0);
@@ -288,6 +275,14 @@ fn effect_fill(style: &TextStyle, glyph: &DecodedGlyph, gradient_region: Rect) -
     }
 }
 
+fn aa_max_alpha_range(from: f32, to: f32) -> (f32, f32) {
+    if to - from > AA * 2.0 {
+        (from + AA, to - AA)
+    } else {
+        (from + (to - from) * 0.25, from + (to - from) * 0.75)
+    }
+}
+
 fn effect_stroke_in(
     style: &TextStyle,
     _glyph: &DecodedGlyph,
@@ -295,8 +290,8 @@ fn effect_stroke_in(
 ) -> GlyphEffect {
     let w = style.stroke_in.width;
     GlyphEffect {
-        render_dist_range: (-AA, w),
-        max_alpha_dist_range: (0.0, (w - AA).max(0.0)),
+        render_dist_range: (-AA, w - AA),
+        max_alpha_dist_range: aa_max_alpha_range(-AA, w - AA),
         color: style.stroke_in.color,
         offset: glam::Vec2::ZERO,
         gradient_region,
@@ -312,7 +307,7 @@ fn effect_stroke_out(
     let w = style.stroke_out.width;
     GlyphEffect {
         render_dist_range: (-w, 0.0),
-        max_alpha_dist_range: ((-w + AA).min(0.0), 0.0),
+        max_alpha_dist_range: aa_max_alpha_range(-w, 0.0),
         color: style.stroke_out.color,
         offset: glam::Vec2::ZERO,
         gradient_region,
@@ -327,7 +322,7 @@ fn effect_glow_in(style: &TextStyle, _glyph: &DecodedGlyph, gradient_region: Rec
     // so the glow doesn't render underneath the inner stroke.
     let shift = style.stroke_in.width;
     GlyphEffect {
-        render_dist_range: (-AA + shift, s + shift),
+        render_dist_range: (-AA + shift - AA, s + shift - AA),
         max_alpha_dist_range: (shift, (s * p).min((s - AA).max(0.0)) + shift),
         color: style.glow_in.color,
         offset: glam::Vec2::ZERO,
@@ -343,7 +338,7 @@ fn effect_glow_out(style: &TextStyle, _glyph: &DecodedGlyph, gradient_region: Re
     // so the glow doesn't render underneath the outer stroke.
     let shift = -style.stroke_out.width;
     GlyphEffect {
-        render_dist_range: (-s + shift, shift),
+        render_dist_range: (-s + shift + AA, shift + AA),
         max_alpha_dist_range: ((-s * p).max((-s + AA).min(0.0)) + shift, shift),
         color: style.glow_out.color,
         offset: glam::Vec2::ZERO,
