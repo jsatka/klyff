@@ -324,7 +324,7 @@ impl TextureAtlas {
                     self.empty_glyphs.insert((key.font, key.id.into()));
                     return Ok(CachedGlyph::EmptyGlyph);
                 };
-                let mut context = swash::scale::ScaleContext::new();
+                let context = &mut self.scale_context;
                 let mut scaler = context.builder(swash_ref).size(key.font_size()).build();
                 let Some(image) = swash::scale::Render::new(&[
                     swash::scale::Source::ColorOutline(0),
@@ -353,7 +353,7 @@ impl TextureAtlas {
                     .try_allocate(device, encoder, (width, height), (0, 0))
                     .ok_or_else(|| WriteGlyphError::OutOfAtlasSpace)?;
                 self.cache.insert(
-                    unsized_key,
+                    sized_key,
                     GlyphCacheValue {
                         region,
                         em_size,

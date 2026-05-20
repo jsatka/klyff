@@ -23,6 +23,8 @@ pub struct TextureAtlas {
     pub(super) padding_y: usize,
     pub(super) allow_grow: bool,
     pub(super) retain_glyphs_frame_duration: u64,
+
+    pub(super) scale_context: swash::scale::ScaleContext,
 }
 
 /// Identifier of a cached glyph.
@@ -150,6 +152,7 @@ impl TextureAtlas {
             allow_grow: descriptor.allow_grow,
             retain_glyphs_frame_duration: descriptor.retain_glyphs_frame_duration,
             bind_group,
+            scale_context: swash::scale::ScaleContext::new(),
         }
     }
 
