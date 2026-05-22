@@ -2,7 +2,7 @@
 //! no runtime panics occur.
 
 use klyff::{
-    Color, Features, Glow, GlyphColoring, Outline, Rect, Shadow, StyledText, Text, TextRenderer,
+    Color, Features, Glow, GlyphColoring, Outline, Rect, Shadow, StyledText, TextRenderer,
     TextStyle, TextureAtlas, TextureAtlasDescriptor,
 };
 
@@ -37,26 +37,16 @@ fn make_font_system() -> klyff::cosmic_text::FontSystem {
 }
 
 fn make_text(font_system: &mut klyff::cosmic_text::FontSystem, style: TextStyle) -> StyledText {
-    use klyff::cosmic_text::{Attrs, Buffer, Family, Metrics, Shaping};
+    use klyff::cosmic_text::{Attrs, Family, Metrics};
 
-    let metrics = Metrics::new(48.0, 60.0);
-    let mut buffer = Buffer::new(font_system, metrics);
-    buffer.set_size(font_system, Some(WIDTH as f32), Some(HEIGHT as f32));
-    buffer.set_text(
-        font_system,
-        "klyff",
-        &Attrs::new().family(Family::Name("Open Sans")),
-        Shaping::Advanced,
-        None,
-    );
-    buffer.shape_until_scroll(font_system, false);
-
-    let text = Text::new(
-        0,
-        buffer,
+    let default_attrs = Attrs::new().family(Family::Name("Open Sans"));
+    klyff::StyledTextBuilder::new(
         Rect::from_xywh(0.0, 0.0, WIDTH as f32, HEIGHT as f32),
-    );
-    StyledText::new(text, style)
+        font_system,
+        Metrics::new(48.0, 60.0),
+    )
+    .push_text("klyff", &default_attrs, style)
+    .finish(font_system, &default_attrs)
 }
 
 fn render_frame(

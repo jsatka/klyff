@@ -222,25 +222,10 @@ fn build_text(
     width: f32,
     height: f32,
 ) -> klyff::StyledText {
-    use klyff::cosmic_text::{Attrs, Buffer, Family, Metrics, Shaping};
+    use klyff::cosmic_text::{Attrs, Family, Metrics};
 
-    let metrics = Metrics::new(72.0, 90.0);
-    let mut buffer = Buffer::new(font_system, metrics);
-    buffer.set_size(font_system, Some(width), Some(height));
-    buffer.set_text(
-        font_system,
-        "klyff text rendering 💁👌🎍😍 ",
-        &Attrs::new().family(Family::Name("Open Sans")),
-        Shaping::Advanced,
-        None,
-    );
-    buffer.shape_until_scroll(font_system, false);
-
-    let text = klyff::Text::new(
-        0,
-        buffer,
-        klyff::Rect::from_xywh(40.0, 40.0, width - 80.0, height - 80.0),
-    );
+    let default_attrs = Attrs::new().family(Family::Name("Open Sans"));
+    let region = klyff::Rect::from_xywh(40.0, 40.0, width - 80.0, height - 80.0);
     let style = klyff::TextStyle {
         // White-to-gold vertical gradient on the fill.
         color: klyff::GlyphColoring::Gradient {
@@ -288,5 +273,7 @@ fn build_text(
         },
         ..Default::default()
     };
-    klyff::StyledText::new(text, style)
+    klyff::StyledTextBuilder::new(region, font_system, Metrics::new(72.0, 90.0))
+        .push_text("klyff text rendering 💁👌🎍😍 ", &default_attrs, style)
+        .finish(font_system, &default_attrs)
 }

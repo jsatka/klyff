@@ -3,7 +3,7 @@ use crate::Color;
 /// Styling of a text instance.
 ///
 /// Note that styles that are not enabled in [`crate::Features`] are ignored.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct TextStyle {
     /// The text body's color.
     pub color: GlyphColoring,

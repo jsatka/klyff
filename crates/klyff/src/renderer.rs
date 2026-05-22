@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use crate::{
     DecodedGlyph, EffectEncoder, EncoderContext, Features, GlyphEffect, MeshEncoder,
     MsdfTextPipeline, RasterizedTextPipeline, Rect, ScreenSizeUniform, StyledText, TextStyle,
@@ -41,7 +39,6 @@ pub struct TextRenderer {
     msdf_shared_pipeline: MsdfTextPipeline,
     rasterized_pipeline: RasterizedTextPipeline,
     screen_size_uniform: ScreenSizeUniform,
-    styles_scratch: HashMap<u64, (TextStyle, Option<Rect>)>,
 }
 
 impl TextRenderer {
@@ -62,7 +59,6 @@ impl TextRenderer {
             msdf_shared_pipeline,
             rasterized_pipeline,
             screen_size_uniform: ScreenSizeUniform::new(device),
-            styles_scratch: HashMap::new(),
         }
     }
 
@@ -116,7 +112,6 @@ impl TextRenderer {
             msdf_shared_pipeline,
             rasterized_pipeline,
             screen_size_uniform: ScreenSizeUniform::new(device),
-            styles_scratch: HashMap::new(),
         }
     }
 
@@ -131,8 +126,7 @@ impl TextRenderer {
         surface_size: (u32, u32),
         styled_texts: impl IntoIterator<Item = &'a StyledText>,
     ) {
-        self.styles_scratch.clear();
-        let styles_scratch = &mut self.styles_scratch;
+        let mut styles_scratch: Vec<&StyledText> = Vec::new();
 
         {
             let ctx = EncoderContext {
@@ -145,11 +139,9 @@ impl TextRenderer {
             };
             self.mesh_encoder.encode(
                 ctx,
-                styled_texts.into_iter().map(|x| {
-                    styles_scratch
-                        .entry(x.text.id)
-                        .or_insert((x.style, x.gradient_region));
-                    &x.text
+                styled_texts.into_iter().enumerate().map(|(i, st)| {
+                    styles_scratch.push(st);
+                    st.as_text(i as u64)
                 }),
             );
         }
@@ -157,7 +149,7 @@ impl TextRenderer {
             .encode(queue, surface_size.0, surface_size.1);
 
         let fallback_style = TextStyle::default();
-        let styles_scratch = &self.styles_scratch;
+        let styles_scratch = &styles_scratch;
         let mesh_encoder = &self.mesh_encoder;
         let msdf_generator = &mut self.msdf_generator;
 
@@ -172,9 +164,13 @@ impl TextRenderer {
             };
             let builder = pass.effect_builder;
             pass.encoder.encode(ctx, mesh_encoder, |glyph| {
-                let s = styles_scratch.get(&glyph.text_id);
-                let style = s.map(|s| &s.0).unwrap_or(&fallback_style);
-                let gradient_region = s.and_then(|st| st.1).unwrap_or(glyph.text_rect);
+                let st = styles_scratch.get(glyph.text_id as usize).copied();
+                let style = st
+                    .map(|st| st.style_at(glyph.metadata))
+                    .unwrap_or(&fallback_style);
+                let gradient_region = st
+                    .and_then(|st| st.gradient_region)
+                    .unwrap_or(glyph.text_rect);
                 builder(style, &glyph, gradient_region)
             });
         });

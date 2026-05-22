@@ -222,24 +222,14 @@ fn build_text(
     width: f32,
     height: f32,
 ) -> klyff::StyledText {
-    use klyff::cosmic_text::{Attrs, Buffer, Family, Metrics, Shaping};
+    use klyff::cosmic_text::{Attrs, Family, Metrics};
 
-    let metrics = Metrics::new(48.0, 60.0);
-    let mut buffer = Buffer::new(font_system, metrics);
-    buffer.set_size(font_system, Some(width), Some(height));
-    buffer.set_text(
-        font_system,
-        "Hello, world!",
-        &Attrs::new().family(Family::Name("Open Sans")),
-        Shaping::Advanced,
-        None,
-    );
-    buffer.shape_until_scroll(font_system, false);
-
-    let text = klyff::Text::new(
-        0,
-        buffer,
+    let default_attrs = Attrs::new().family(Family::Name("Open Sans"));
+    klyff::StyledTextBuilder::new(
         klyff::Rect::from_xywh(40.0, 40.0, width - 80.0, height - 80.0),
-    );
-    klyff::StyledText::new(text, klyff::TextStyle::default())
+        font_system,
+        Metrics::new(48.0, 60.0),
+    )
+    .push_text("Hello, world!", &default_attrs, klyff::TextStyle::default())
+    .finish(font_system, &default_attrs)
 }

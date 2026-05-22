@@ -10,20 +10,9 @@ pub use screen_size_uniform::ScreenSizeUniform;
 
 use wgpu::util::DeviceExt as _;
 
-use crate::{Rect, TextureAtlas};
+use crate::TextureAtlas;
 
-/// A glyph that has been processed during [`MeshEncoder::encode`] and is available for
-/// [`EffectEncoder`]s to iterate over in a second pass.
-#[derive(Clone, Copy)]
-#[non_exhaustive]
-pub struct DecodedGlyph {
-    pub em_size: f32,
-    pub text_id: u64,
-    pub glyph_index_in_text: usize,
-    pub total_glyphs_in_text: usize,
-    pub glyph_rect: Rect,
-    pub text_rect: Rect,
-}
+pub use crate::DecodedGlyph;
 
 /// Resources borrowed during encoding.
 pub struct EncoderContext<'a> {

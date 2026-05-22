@@ -2,7 +2,7 @@ pub mod atlas;
 mod features;
 mod pipelines;
 mod renderer;
-mod types;
+mod text;
 
 pub use atlas::{
     AtlasRegion, AtlasSize, CachedGlyph, FontData, GlyphKey, TextureAtlas, TextureAtlasDescriptor,
@@ -12,11 +12,11 @@ pub use cosmic_text;
 pub use features::Features;
 pub use fontdb;
 pub use pipelines::{
-    DecodedGlyph, EffectEncoder, EncoderContext, GlyphEffect, MeshEncoder, MsdfTextPipeline,
+    EffectEncoder, EncoderContext, GlyphEffect, MeshEncoder, MsdfTextPipeline,
     RasterizedTextPipeline, ScreenSizeUniform,
 };
 pub use renderer::TextRenderer;
-pub use types::{
-    Color, Glow, GlyphColoring, GlyphMap, GlyphStyleMap, Outline, Rect, Shadow, StyledText, Text,
-    TextStyle,
+pub use text::{
+    Color, DecodedGlyph, Glow, GlyphColoring, GlyphMap, GlyphStyleMap, Outline, Rect, Shadow,
+    StyledText, StyledTextBuilder, Text, TextStyle,
 };

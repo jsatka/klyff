@@ -164,7 +164,7 @@ impl MeshEncoder {
     pub fn encode<'txt>(
         &mut self,
         ctx: EncoderContext<'_>,
-        texts: impl IntoIterator<Item = &'txt Text>,
+        texts: impl IntoIterator<Item = Text<'txt>>,
     ) {
         ctx.atlas.start_of_frame();
         self.msdf_vertex_write.clear();
@@ -274,12 +274,13 @@ impl MeshEncoder {
                     let mut decoded_glyph = DecodedGlyph {
                         glyph_rect: rect,
                         text_id: text.id,
+                        metadata: glyph.metadata,
                         glyph_index_in_text: glyph_index,
                         total_glyphs_in_text: 0,
                         text_rect: text.region,
                         em_size,
                     };
-                    if let Some(map) = text.per_glyph_transform.as_ref() {
+                    if let Some(map) = text.per_glyph_transform {
                         map(&mut decoded_glyph);
                     }
 

@@ -3,8 +3,8 @@ mod styled_text;
 mod text;
 
 pub use style::{Glow, GlyphColoring, Outline, Shadow, TextStyle};
-pub use styled_text::{GlyphStyleMap, StyledText};
-pub use text::{GlyphMap, Text};
+pub use styled_text::{GlyphStyleMap, StyledText, StyledTextBuilder};
+pub use text::{DecodedGlyph, GlyphMap, Text};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
