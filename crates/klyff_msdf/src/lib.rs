@@ -5,6 +5,7 @@ mod math_segment;
 mod msdf;
 mod polygon_clipping;
 mod segment;
+mod segment_soa;
 
 pub use font::{OutlineProvider, ReadGlyphOutlineError};
 pub use generator::{AtlasRegionSize, MsdfGenerator, MsdfPixelFormat};

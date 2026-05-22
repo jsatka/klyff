@@ -4,6 +4,7 @@ use crate::{
     msdf::{collision_correct, compute_msdf, compute_mtsdf},
     polygon_clipping::{IntersectRemoveState, remove_intersecting_shapes},
     segment::SegmentCollector,
+    segment_soa::SegmentSoa,
 };
 
 /// MSDF texture generator.
@@ -12,6 +13,7 @@ use crate::{
 #[derive(Default)]
 pub struct MsdfGenerator {
     cached_segment_vec: Vec<Segment>,
+    cached_soa: SegmentSoa,
     cached_color: Vec<u8>,
     intersect_remove_state: IntersectRemoveState,
     segment_deviation_threshold: f32,
@@ -22,6 +24,7 @@ impl MsdfGenerator {
     pub fn new() -> Self {
         Self {
             cached_segment_vec: vec![],
+            cached_soa: SegmentSoa::new(),
             cached_color: vec![],
             intersect_remove_state: Default::default(),
             segment_deviation_threshold: 0.05,
@@ -103,6 +106,8 @@ impl MsdfGenerator {
             &mut self.cached_segment_vec,
             &mut self.intersect_remove_state,
         );
+
+        self.cached_soa.populate(&self.cached_segment_vec);
 
         let bound_size = bound.max - bound.min;
         Ok(GlyphOutline {
@@ -220,6 +225,7 @@ impl<'a> GlyphOutline<'a> {
                 let pos = glam::vec2(xbound, ybound);
                 let dists = compute_msdf(
                     pos,
+                    &self.generator.cached_soa,
                     &self.generator.cached_segment_vec,
                     self.em_size,
                 );
@@ -264,6 +270,7 @@ impl<'a> GlyphOutline<'a> {
                 let pos = glam::vec2(xbound, ybound);
                 let color = compute_mtsdf(
                     pos,
+                    &self.generator.cached_soa,
                     &self.generator.cached_segment_vec,
                     self.em_size,
                 );
