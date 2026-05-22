@@ -40,11 +40,6 @@ pub enum SegmentValidity {
 }
 
 impl Segment {
-    /// Coordinate of the center of this segment, along an axis.
-    pub(crate) fn centroid_coord(&self, axis: Axis) -> f32 {
-        (select(self.from, axis) + select(self.to, axis)) / 2.
-    }
-
     pub(crate) fn has_color(&self, channel: usize) -> bool {
         match self.color {
             SegmentColor::White => true,
@@ -101,20 +96,6 @@ impl std::fmt::Debug for SegmentColor {
             SegmentColor::BlueRed => write!(f, "r.b"),
         }
     }
-}
-
-/// Select one component of a [`Vec2`].
-pub(crate) fn select(v: Vec2, axis: Axis) -> f32 {
-    match axis {
-        Axis::X => v.x,
-        Axis::Y => v.y,
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Axis {
-    X,
-    Y,
 }
 
 /// A bounding box.
@@ -309,10 +290,6 @@ pub(crate) fn pseudo_signed_dist_point_to_segment(
 
         let mut min_dist = f32::MAX;
         for t in [t1, t2, t3].into_iter().flatten() {
-            let x = d_quad_bezier(from, mid, to, t as f32)
-                .dot(quad_bezier(from, mid, to, t as f32) - pos)
-                .abs();
-            assert!(x < 1., "{x}");
             if t < 0. {
                 let tangent = mid - from;
                 let perpendicular = if tangent.length_squared() <= 1e-6 {
@@ -340,11 +317,16 @@ pub(crate) fn pseudo_signed_dist_point_to_segment(
                     min_dist = dist * cross(tangent, perpendicular).signum();
                 }
             } else {
+                let tangent = d_quad_bezier(from, mid, to, t as f32);
                 let perpendicular = quad_bezier(from, mid, to, t as f32) - pos;
+                debug_assert!(
+                    tangent.dot(perpendicular).abs() < 1.,
+                    "{}",
+                    tangent.dot(perpendicular).abs()
+                );
                 let dist = perpendicular.length();
                 if dist < min_dist.abs() {
-                    min_dist = dist
-                        * cross(d_quad_bezier(from, mid, to, t as f32), perpendicular).signum();
+                    min_dist = dist * cross(tangent, perpendicular).signum();
                 }
             }
         }

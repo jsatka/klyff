@@ -1,8 +1,7 @@
 use crate::{
     Aabb, OutlineProvider, ReadGlyphOutlineError,
-    bvh::{BvhNode, build_bvh},
     math_segment::Segment,
-    msdf::{collision_correct, msdf_bvh, mtsdf_bvh},
+    msdf::{collision_correct, compute_msdf, compute_mtsdf},
     polygon_clipping::{IntersectRemoveState, remove_intersecting_shapes},
     segment::SegmentCollector,
 };
@@ -13,7 +12,6 @@ use crate::{
 #[derive(Default)]
 pub struct MsdfGenerator {
     cached_segment_vec: Vec<Segment>,
-    cached_nodes: Vec<BvhNode>,
     cached_color: Vec<u8>,
     intersect_remove_state: IntersectRemoveState,
     segment_deviation_threshold: f32,
@@ -24,7 +22,6 @@ impl MsdfGenerator {
     pub fn new() -> Self {
         Self {
             cached_segment_vec: vec![],
-            cached_nodes: vec![],
             cached_color: vec![],
             intersect_remove_state: Default::default(),
             segment_deviation_threshold: 0.05,
@@ -102,12 +99,8 @@ impl MsdfGenerator {
             return Err(ReadGlyphOutlineError::EmptyGlyph);
         }
 
-        self.cached_nodes.clear();
-        self.cached_nodes.reserve(self.cached_segment_vec.len() * 2);
-        build_bvh(&mut self.cached_segment_vec, &mut self.cached_nodes);
         let closest_non_intesecting_dist = remove_intersecting_shapes(
             &mut self.cached_segment_vec,
-            &mut self.cached_nodes,
             &mut self.intersect_remove_state,
         );
 
@@ -225,10 +218,9 @@ impl<'a> GlyphOutline<'a> {
                 let yt = (y as f32 + 0.5 - size.padding_y as f32) / size.inner_height as f32;
                 let ybound = bound.min.y + bound_size.y * yt;
                 let pos = glam::vec2(xbound, ybound);
-                let dists = msdf_bvh(
+                let dists = compute_msdf(
                     pos,
                     &self.generator.cached_segment_vec,
-                    &self.generator.cached_nodes,
                     self.em_size,
                 );
 
@@ -270,10 +262,9 @@ impl<'a> GlyphOutline<'a> {
                 let yt = (y as f32 + 0.5 - size.padding_y as f32) / size.inner_height as f32;
                 let ybound = bound.min.y + bound_size.y * yt;
                 let pos = glam::vec2(xbound, ybound);
-                let color = mtsdf_bvh(
+                let color = compute_mtsdf(
                     pos,
                     &self.generator.cached_segment_vec,
-                    &self.generator.cached_nodes,
                     self.em_size,
                 );
 

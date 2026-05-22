@@ -1,6 +1,4 @@
-use cosmic_text::{AttrsOwned, Shaping};
-
-use super::{Rect, TextStyle};
+use super::Rect;
 
 /// A glyph that has been processed during [`crate::MeshEncoder::encode`] and is available for
 /// [`crate::EffectEncoder`]s to iterate over in a second pass.

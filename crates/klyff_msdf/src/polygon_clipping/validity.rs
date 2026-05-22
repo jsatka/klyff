@@ -1,47 +1,28 @@
 use glam::Vec2;
 
-use crate::{bvh::BvhNode, math_segment::Segment, polygon_clipping::EPS};
+use crate::{math_segment::Segment, polygon_clipping::EPS};
 
 /// Tests if a segment contributes to the overall outline of a shape, if so then it's valid.
 pub(super) fn is_valid_segment(
     segment_index: usize,
     segs: &[Segment],
     bvh_end_at: usize,
-    nodes: &[BvhNode],
 ) -> bool {
     let segment = segs[segment_index];
     let midpoint = segment.from.midpoint(segment.to);
     let mut winding_num = 0.;
 
-    super::visit_bvh(
-        nodes,
-        0,
-        &|node_aabb| {
-            node_aabb.min.y <= midpoint.y
-                && node_aabb.max.y >= midpoint.y
-                && node_aabb.max.x >= midpoint.x
-        },
-        &mut |i| {
-            let seg = segs[i];
-            if i == segment_index {
-                return;
-            }
-            winding_num += if (segment.from.y - segment.to.y).abs() < EPS {
-                winding_contribution_y(midpoint, &seg)
-            } else {
-                winding_contribution_x(midpoint, &seg)
-            };
-        },
-    );
-    for i in bvh_end_at..segs.len() {
+    // winding_contribution_x/y both early-return for non-crossing segments,
+    // so iterating all segments is fine.
+    let _ = bvh_end_at;
+    for (i, seg) in segs.iter().enumerate() {
         if i == segment_index {
             continue;
         }
-        let seg = &segs[i];
         winding_num += if (segment.from.y - segment.to.y).abs() < EPS {
-            winding_contribution_y(midpoint, &seg)
+            winding_contribution_y(midpoint, seg)
         } else {
-            winding_contribution_x(midpoint, &seg)
+            winding_contribution_x(midpoint, seg)
         };
     }
 
@@ -135,11 +116,7 @@ fn winding_contribution_y(p: Vec2, seg: &Segment) -> f32 {
 mod test {
     use glam::{Vec2, vec2};
 
-    use crate::{
-        SegmentCollector,
-        bvh::{BvhNode, build_bvh},
-        math_segment::Segment,
-    };
+    use crate::{SegmentCollector, math_segment::Segment};
 
     fn make_polys(polys: Vec<Vec<Vec2>>) -> Vec<Segment> {
         let mut segs = vec![];
@@ -161,7 +138,7 @@ mod test {
     }
     #[test]
     fn valid_edge_check_contained() {
-        let mut poly = make_polys(vec![
+        let poly = make_polys(vec![
             vec![
                 vec2(0.0, 0.0),
                 vec2(0.0, 10.0),
@@ -170,17 +147,15 @@ mod test {
             ],
             vec![vec2(1., 1.), vec2(1., 9.), vec2(9., 9.), vec2(9., 1.)],
         ]);
-        let mut nodes: Vec<BvhNode> = vec![];
-        build_bvh(&mut poly, &mut nodes);
         for (i, s) in poly.iter().enumerate() {
             if s.from.x == 1. || s.from.x == 9. {
                 assert!(
-                    !super::is_valid_segment(i, &poly, poly.len(), &nodes),
+                    !super::is_valid_segment(i, &poly, poly.len()),
                     "Segment {s:?} failed"
                 );
             } else {
                 assert!(
-                    super::is_valid_segment(i, &poly, poly.len(), &nodes),
+                    super::is_valid_segment(i, &poly, poly.len()),
                     "Segment {s:?} failed"
                 );
             }

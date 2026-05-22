@@ -5,7 +5,7 @@ mod validity;
 use glam::Vec2;
 use recolor::RecolorVisit;
 
-use crate::{Aabb, bvh::BvhNode, math_curve::are_very_close_points, math_segment::Segment};
+use crate::{Aabb, math_curve::are_very_close_points, math_segment::Segment};
 
 const EPS: f32 = 1e-6;
 
@@ -27,7 +27,6 @@ struct Split {
 /// Split intersecting segments and discard edges that do not contribute to shape outline.
 pub(crate) fn remove_intersecting_shapes(
     segments: &mut Vec<Segment>,
-    nodes: &mut Vec<BvhNode>,
     state: &mut IntersectRemoveState,
 ) -> f32 {
     let mut shape_closest_distance_sqr = f32::MAX;
@@ -36,7 +35,7 @@ pub(crate) fn remove_intersecting_shapes(
     // collect intersections
     for (i, seg) in segments.iter().enumerate() {
         let aabb = Aabb::from_segment(*seg);
-        visit_bvh(nodes, 0, &|node_aabb| node_aabb.overlap(&aabb), &mut |j| {
+        visit_bvh(segments, &|node_aabb| node_aabb.overlap(&aabb), &mut |j| {
             if j <= i {
                 return;
             }
@@ -94,7 +93,7 @@ pub(crate) fn remove_intersecting_shapes(
     state.valid_segment.resize(segments.len(), false);
     let mut s = "".to_string();
     for i in 0..segments.len() {
-        state.valid_segment[i] = validity::is_valid_segment(i, segments, len_before_split, nodes);
+        state.valid_segment[i] = validity::is_valid_segment(i, segments, len_before_split);
         s.push_str(&format!("{:?} - {}\n", segments[i], state.valid_segment[i]));
     }
     for i in (0..segments.len()).rev() {
@@ -106,39 +105,22 @@ pub(crate) fn remove_intersecting_shapes(
     if segments.is_empty() {
         panic!("{s}");
     }
-    crate::bvh::build_bvh(segments, nodes);
-    recolor::recolor(segments, nodes, state);
+    recolor::recolor(segments, state);
 
     shape_closest_distance_sqr
 }
 
+// TEMP: BVH-free brute scan for bench comparison. Per-segment AABB test
+// preserves the same filter semantics callers had before.
 fn visit_bvh(
-    nodes: &[BvhNode],
-    node_index: usize,
+    segments: &[Segment],
     test: &impl Fn(&Aabb) -> bool,
     process: &mut impl FnMut(usize),
 ) {
-    let node = &nodes[node_index];
-    match &node.content {
-        crate::bvh::BvhNodeContent::Child { right_index } => {
-            let left_index = node_index + 1;
-            let right_index = *right_index;
-            let left_node = &nodes[left_index];
-            let right_node = &nodes[right_index];
-            if test(&left_node.aabb) {
-                visit_bvh(nodes, left_index, test, process);
-            }
-            if test(&right_node.aabb) {
-                visit_bvh(nodes, right_index, test, process);
-            }
-        }
-        crate::bvh::BvhNodeContent::Leaf {
-            from_index,
-            to_index,
-        } => {
-            for i in *from_index..*to_index {
-                process(i)
-            }
+    for (i, seg) in segments.iter().enumerate() {
+        let aabb = Aabb::from_segment(*seg);
+        if test(&aabb) {
+            process(i);
         }
     }
 }
@@ -148,11 +130,7 @@ mod test {
     use super::*;
     use proptest::prelude::*;
 
-    use crate::{
-        bvh::{BvhNode, BvhNodeContent, build_bvh},
-        math_segment::Segment,
-        polygon_clipping::intersection::SegmentIntersection,
-    };
+    use crate::{math_segment::Segment, polygon_clipping::intersection::SegmentIntersection};
 
     proptest! {
         #[test]
@@ -161,50 +139,13 @@ mod test {
         }
     }
     fn test_random_polygons(mut segs: Vec<Segment>) {
-        let mut nodes: Vec<BvhNode> = vec![];
-        build_bvh(&mut segs, &mut nodes);
         let mut state = IntersectRemoveState::default();
-        remove_intersecting_shapes(&mut segs, &mut nodes, &mut state);
-
-        for (i, node) in nodes.iter().enumerate() {
-            match &node.content {
-                BvhNodeContent::Child { right_index } => {
-                    let left = &nodes[i + 1];
-                    let right = &nodes[*right_index];
-                    let left_contained = node.aabb.contains(&left.aabb);
-                    let right_contained = node.aabb.contains(&right.aabb);
-                    assert!(
-                        left_contained,
-                        "BVH node {i} no longer contains left child ({:?}, {:?})",
-                        node.aabb, left.aabb
-                    );
-                    assert!(
-                        right_contained,
-                        "BVH node {i} no longer contains right child ({:?}, {:?})",
-                        node.aabb, right.aabb
-                    );
-                }
-                BvhNodeContent::Leaf {
-                    from_index,
-                    to_index,
-                } => {
-                    for i in *from_index..*to_index {
-                        let seg = segs[i];
-                        let contained = node.aabb.contains(&Aabb::from_segment(seg));
-                        assert!(
-                            contained,
-                            "BVH node {i} no longer contains segment ({:?}, {:?})",
-                            &node.aabb, seg
-                        );
-                    }
-                }
-            }
-        }
+        remove_intersecting_shapes(&mut segs, &mut state);
 
         let mut intersection = vec![];
         for (i, seg) in segs.iter().enumerate() {
             let aabb = Aabb::from_segment(*seg);
-            visit_bvh(&nodes, 0, &|node_aabb| node_aabb.overlap(&aabb), &mut |j| {
+            visit_bvh(&segs, &|seg_aabb| seg_aabb.overlap(&aabb), &mut |j| {
                 if j <= i {
                     return;
                 }

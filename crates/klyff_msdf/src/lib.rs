@@ -1,4 +1,3 @@
-mod bvh;
 mod font;
 mod generator;
 mod math_curve;

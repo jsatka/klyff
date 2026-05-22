@@ -14,3 +14,8 @@ glam.workspace = true
 proptest.workspace = true
 proptest-derive.workspace = true
 image.workspace = true
+skrifa.workspace = true
+
+[[example]]
+name = "bench"
+required-features = ["skrifa"]

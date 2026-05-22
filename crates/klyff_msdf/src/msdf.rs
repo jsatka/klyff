@@ -2,31 +2,61 @@
 
 use crate::math_segment::{orthogonality, unsigned_dist_point_to_segment_sqr};
 
-use super::{
-    bvh::{BvhNode, bvh_find_closest_seg},
-    math_segment::{Segment, pseudo_signed_dist_point_to_segment, signed_dist_point_to_segment},
+use super::math_segment::{
+    Segment, pseudo_signed_dist_point_to_segment, signed_dist_point_to_segment,
 };
 
 use glam::Vec2;
 
+// Negligible in font space where glyphs span ~1000 units.
+const DIST_TOLERANCE: f32 = 0.1;
+
+/// Find the closest segment of each color channel via brute-force scan.
+///
+/// When two segments have approximately equal distance to the point, the segment with higher
+/// [`orthogonality`] is prioritized, per section 2.4 of Chlumsky's paper.
+///
+/// # Returns
+/// Per-channel `(squared distance, segment index)`. Index is `None` when no segment matches
+/// the channel.
+fn find_closest_seg(pos: Vec2, segs: &[Segment]) -> ([f32; 3], [Option<usize>; 3]) {
+    let mut best_dist = [f32::INFINITY; 3];
+    let mut best_orthogonality = [f32::MIN; 3];
+    let mut best_seg = [0usize; 3];
+
+    for (i, seg) in segs.iter().enumerate() {
+        let dist = unsigned_dist_point_to_segment_sqr(pos, seg.from, seg.to);
+        let ortho = orthogonality(pos, seg.from, seg.to);
+        for col in 0..3 {
+            if !seg.has_color(col) {
+                continue;
+            }
+            let diff = dist - best_dist[col];
+            let smaller = diff < -DIST_TOLERANCE;
+            let equal = diff.abs() < DIST_TOLERANCE;
+            let higher_ortho = ortho > best_orthogonality[col];
+            if smaller || (equal && higher_ortho) {
+                best_dist[col] = dist;
+                best_seg[col] = i;
+                best_orthogonality[col] = ortho;
+            }
+        }
+    }
+
+    let out_seg = std::array::from_fn(|i| best_dist[i].is_finite().then_some(best_seg[i]));
+    (best_dist, out_seg)
+}
+
 /// Calculate MSDF (Multi-channel SDF) of a point.
 /// Based on Algorithm 7 of Chlumsky's thesis.
 ///
-/// # Parameters
-/// - `pos`: Position to calculate MSDF of
-/// - `segs`: Line segments, after being reordered by `build_bvh`.
-/// - `nodes`: BVH nodes, constructed by `build_bvh`.
-/// - `em_size`: Length of 1 em
-///
 /// # Returns
 /// - Pseudo distance in R, G, B color channels.
-pub(crate) fn msdf_bvh(pos: Vec2, segs: &[Segment], nodes: &[BvhNode], em_size: f32) -> [f32; 3] {
-    let (_, best_seg) = bvh_find_closest_seg(pos, segs, nodes);
+pub(crate) fn compute_msdf(pos: Vec2, segs: &[Segment], em_size: f32) -> [f32; 3] {
+    let (_, best_seg) = find_closest_seg(pos, segs);
     let mut result = [0.; 3];
-    let mut best_segs = [0; 3];
     for col in 0..3 {
         if let Some(seg) = best_seg[col] {
-            best_segs[col] = seg;
             let seg = &segs[seg];
             let pseudo_dist = pseudo_signed_dist_point_to_segment(pos, seg.from, seg.mid, seg.to);
             result[col] = pseudo_dist;
@@ -42,16 +72,10 @@ pub(crate) fn msdf_bvh(pos: Vec2, segs: &[Segment], nodes: &[BvhNode], em_size: 
 
 /// Calculate MTSDF (Multi-channel + true sdf) of a point.
 ///
-/// # Parameters
-/// - `pos`: Position to calculate MTSDF of
-/// - `segs`: Line segments, after being reordered by `build_bvh`.
-/// - `nodes`: BVH nodes, constructed by `build_bvh`.
-/// - `em_size`: Length of 1 em
-///
 /// # Returns
 /// - Pseudo distance in R, G, B color channels, plus true distance in A color channel.
-pub(crate) fn mtsdf_bvh(pos: Vec2, segs: &[Segment], nodes: &[BvhNode], em_size: f32) -> [u8; 4] {
-    let (_, best_seg) = bvh_find_closest_seg(pos, segs, nodes);
+pub(crate) fn compute_mtsdf(pos: Vec2, segs: &[Segment], em_size: f32) -> [u8; 4] {
+    let (_, best_seg) = find_closest_seg(pos, segs);
     let mut result = [0.; 3];
     let mut closest_segment = 0;
     let mut closest_distance = f32::INFINITY;
