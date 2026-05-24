@@ -130,6 +130,24 @@ pub struct GlyphOutline<'a> {
     bound: Aabb,
 }
 
+impl<'a> GlyphOutline<'a> {
+    pub(crate) fn segments(&self) -> &[Segment] {
+        &self.generator.cached_segment_vec
+    }
+
+    pub(crate) fn soa(&self) -> &crate::segment_soa::SegmentSoa {
+        &self.generator.cached_soa
+    }
+
+    pub(crate) fn em_size_raw(&self) -> f32 {
+        self.em_size
+    }
+
+    pub(crate) fn bound_raw(&self) -> Aabb {
+        self.bound
+    }
+}
+
 /// Region of a texture atlas.
 ///
 /// The total region uploaded to the atlas is `inner_width + padding_x * 2`

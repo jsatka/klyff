@@ -244,7 +244,7 @@ impl TextureAtlas {
             font_ref,
             key.id.into(),
         )) {
-            Ok(mut outline) => {
+            Ok(outline) => {
                 let width_em = outline.width_em();
                 let height_em = outline.height_em();
                 let bounds_em = Rect {
@@ -272,43 +272,16 @@ impl TextureAtlas {
                     },
                 );
 
-                let bytes = outline.generate_mtsdf(klyff_msdf::AtlasRegionSize {
-                    inner_width,
-                    inner_height,
-                    padding_x: req_px.0,
-                    padding_y: req_px.1,
-                });
-
-                log::trace!(
-                    "Atlas: Allocating glyph ID={} at x={}, y={}, w={}, h={}, layer={}",
-                    key.id,
-                    region.min_x as u32,
-                    region.min_y as u32,
-                    width as u32,
-                    height as u32,
-                    region.layer
-                );
-                queue.write_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &self.texture,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d {
-                            x: region.min_x as u32,
-                            y: region.min_y as u32,
-                            z: region.layer,
-                        },
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    bytes,
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(width as u32 * 4),
-                        rows_per_image: Some(height as u32),
-                    },
-                    wgpu::Extent3d {
-                        width: width as u32,
-                        height: height as u32,
-                        depth_or_array_layers: 1,
+                self.gpu_write.add_glyph(
+                    outline,
+                    klyff_msdf::GpuAtlasRegion {
+                        layer: region.layer,
+                        min_x: region.min_x,
+                        min_y: region.min_y,
+                        width: region.width,
+                        height: region.height,
+                        padding_x: region.padding_x,
+                        padding_y: region.padding_y,
                     },
                 );
 

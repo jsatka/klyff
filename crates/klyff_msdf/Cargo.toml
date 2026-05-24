@@ -5,9 +5,12 @@ edition = "2024"
 
 [features]
 skrifa = ["dep:skrifa"]
+gpu = ["dep:wgpu", "dep:bytemuck"]
 
 [dependencies]
 skrifa = { workspace = true, optional = true }
+wgpu = { workspace = true, optional = true }
+bytemuck = { workspace = true, optional = true }
 glam.workspace = true
 
 [dev-dependencies]
@@ -16,8 +19,10 @@ proptest-derive.workspace = true
 image.workspace = true
 skrifa.workspace = true
 criterion = "0.5"
+pollster.workspace = true
+wgpu = { workspace = true, features = ["dx12", "vulkan", "metal", "gles"] }
 
 [[bench]]
 name = "msdf_generation"
 harness = false
-required-features = ["skrifa"]
+required-features = ["skrifa", "gpu"]

@@ -5,7 +5,8 @@
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use klyff_msdf::{
-    AtlasRegionSize, MsdfGenerator, ReadGlyphOutlineError, SkrifaOutlineProvider,
+    AtlasRegionSize, GpuAtlasRegion, MsdfGenerator, MsdfGpuWriter, ReadGlyphOutlineError,
+    SkrifaOutlineProvider,
 };
 use skrifa::{FontRef, MetadataProvider};
 use std::hint::black_box;
@@ -93,7 +94,112 @@ fn bench_scenario(c: &mut Criterion, scenario: &Scenario) {
         });
     });
 
+    if let Some(gpu) = GpuCtx::new() {
+        group.bench_function("klyff_gpu", |b| {
+            let mut generator = MsdfGenerator::new();
+            let mut writer = MsdfGpuWriter::new(&gpu.device);
+            // Single-layer atlas big enough to hold the whole scenario via a
+            // trivial row packer reset per iteration.
+            let tex_size: u32 = 4096;
+            let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("bench atlas"),
+                size: wgpu::Extent3d {
+                    width: tex_size,
+                    height: tex_size,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+
+            b.iter(|| {
+                let mut cursor_x: u32 = 0;
+                let mut cursor_y: u32 = 0;
+                let mut row_h: u32 = 0;
+                for gid in &glyph_ids {
+                    let provider = SkrifaOutlineProvider::new(font_ref.clone(), *gid);
+                    let outline = match generator.read_glyph(&provider) {
+                        Ok(o) => o,
+                        Err(_) => continue,
+                    };
+                    let inner_w =
+                        (outline.width_em() * PPEM).round().max(1.0) as u32;
+                    let inner_h =
+                        (outline.height_em() * PPEM).round().max(1.0) as u32;
+                    let w = inner_w + PADDING_X as u32 * 2;
+                    let h = inner_h + PADDING_Y as u32 * 2;
+                    if cursor_x + w > tex_size {
+                        cursor_x = 0;
+                        cursor_y += row_h;
+                        row_h = 0;
+                    }
+                    if cursor_y + h > tex_size {
+                        // Skip remaining glyphs; bench texture is full.
+                        break;
+                    }
+                    let region = GpuAtlasRegion {
+                        layer: 0,
+                        min_x: cursor_x,
+                        min_y: cursor_y,
+                        width: w,
+                        height: h,
+                        padding_x: PADDING_X as u32,
+                        padding_y: PADDING_Y as u32,
+                    };
+                    cursor_x += w;
+                    row_h = row_h.max(h);
+                    writer.add_glyph(outline, region);
+                }
+
+                let mut encoder = gpu
+                    .device
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("bench encoder"),
+                    });
+                writer.write_glyphs(&gpu.device, &gpu.queue, &mut encoder, &texture);
+                let cb = encoder.finish();
+                gpu.queue.submit([cb]);
+                gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            });
+        });
+    } else {
+        eprintln!("no wgpu adapter available; skipping {} klyff_gpu", scenario.name);
+    }
+
     group.finish();
+}
+
+struct GpuCtx {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+}
+
+impl GpuCtx {
+    fn new() -> Option<Self> {
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+        }))
+        .ok()?;
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                label: Some("bench device"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::default(),
+                memory_hints: wgpu::MemoryHints::Performance,
+                trace: wgpu::Trace::Off,
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            }))
+            .ok()?;
+        Some(Self { device, queue })
+    }
 }
 
 fn bench_all(c: &mut Criterion) {

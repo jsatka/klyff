@@ -1,5 +1,6 @@
 mod font;
 mod generator;
+mod gpu;
 mod math_curve;
 mod math_segment;
 mod msdf;
@@ -17,3 +18,6 @@ pub use segment::SegmentCollector;
 pub use font::SkrifaOutlineProvider;
 #[cfg(feature = "skrifa")]
 pub use skrifa;
+
+#[cfg(feature = "gpu")]
+pub use gpu::{AtlasRegion as GpuAtlasRegion, MsdfGpuWriter};

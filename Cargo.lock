@@ -1419,12 +1419,15 @@ dependencies = [
 name = "klyff_msdf"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "criterion",
  "glam",
  "image",
+ "pollster",
  "proptest",
  "proptest-derive",
  "skrifa 0.40.0",
+ "wgpu",
 ]
 
 [[package]]

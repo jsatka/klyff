@@ -338,6 +338,9 @@ impl MeshEncoder {
             }
         }
 
+        ctx.atlas
+            .write_glyphs(ctx.device, ctx.queue, ctx.cmd_encoder);
+
         self.msdf_index_count = self.msdf_index_write.len() as u32;
         if !self.msdf_vertex_write.is_empty() {
             upload_buf(

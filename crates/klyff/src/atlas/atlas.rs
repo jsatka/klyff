@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 
+use klyff_msdf::MsdfGpuWriter;
+
 use super::cache::Cache;
 use super::size::{AtlasSize, grow_size};
 use crate::Rect;
@@ -15,6 +17,7 @@ pub struct TextureAtlas {
     pub(super) allocators: Vec<etagere::BucketedAtlasAllocator>,
     pub(super) cache: Cache<GlyphCacheKey, GlyphCacheValue>,
     pub(super) empty_glyphs: HashSet<(fontdb::ID, skrifa::GlyphId)>,
+    pub(super) gpu_write: MsdfGpuWriter,
 
     pub(super) current_size: wgpu::Extent3d,
     pub(super) max_size: wgpu::Extent3d,
@@ -116,7 +119,9 @@ impl TextureAtlas {
             })
             .collect();
 
-        let mut usage = wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING;
+        let mut usage = wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::RENDER_ATTACHMENT;
         if descriptor.allow_grow {
             usage |= wgpu::TextureUsages::COPY_SRC;
         }
@@ -153,6 +158,7 @@ impl TextureAtlas {
             retain_glyphs_frame_duration: descriptor.retain_glyphs_frame_duration,
             bind_group,
             scale_context: swash::scale::ScaleContext::new(),
+            gpu_write: MsdfGpuWriter::new(device),
         }
     }
 
@@ -258,6 +264,19 @@ impl TextureAtlas {
     /// Gets the bind group containing atlas texture and sample for rendering.
     pub fn bind_group(&self) -> &wgpu::BindGroup {
         &self.bind_group
+    }
+
+    /// Render all glyphs queued via `retrieve_or_generate_glyph` since the last call into
+    /// their atlas regions. Must be called once per frame after encoding all text and
+    /// before any pass that samples the atlas.
+    pub fn write_glyphs(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+    ) {
+        self.gpu_write
+            .write_glyphs(device, queue, encoder, &self.texture);
     }
 }
 
