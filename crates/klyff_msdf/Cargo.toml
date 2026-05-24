@@ -15,7 +15,9 @@ proptest.workspace = true
 proptest-derive.workspace = true
 image.workspace = true
 skrifa.workspace = true
+criterion = "0.5"
 
-[[example]]
-name = "bench"
+[[bench]]
+name = "msdf_generation"
+harness = false
 required-features = ["skrifa"]
