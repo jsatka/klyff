@@ -45,21 +45,14 @@ pub fn flatten_cube(
     to_seg: &mut impl FnMut(Vec2, Vec2, Vec2),
 ) {
     let [p0, p1, p2, p3] = p;
+    if flat_enough_cube(p0, p1, p2, p3, split_at_deviation) {
+        let (q0, q1, q2) = approx_cubic_as_quad(p0, p1, p2, p3);
+        to_seg(q0, q1, q2);
+        return;
+    }
     let (p01, p012, mid, p123, p23) = split_cube(p0, p1, p2, p3);
-
-    if !flat_enough_cube(p0, p01, p012, mid, split_at_deviation) {
-        flatten_cube([p0, p01, p012, mid], split_at_deviation, to_seg);
-    } else {
-        let (q0, q1, q2) = approx_cubic_as_quad(p0, p01, p012, mid);
-        to_seg(q0, q1, q2);
-    }
-
-    if !flat_enough_cube(mid, p123, p23, p3, split_at_deviation) {
-        flatten_cube([mid, p123, p23, p3], split_at_deviation, to_seg);
-    } else {
-        let (q0, q1, q2) = approx_cubic_as_quad(mid, p123, p23, p3);
-        to_seg(q0, q1, q2);
-    }
+    flatten_cube([p0, p01, p012, mid], split_at_deviation, to_seg);
+    flatten_cube([mid, p123, p23, p3], split_at_deviation, to_seg);
 }
 
 fn approx_cubic_as_quad(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2) -> (Vec2, Vec2, Vec2) {
@@ -75,9 +68,17 @@ fn flat_enough_quad(p0: Vec2, p1: Vec2, p2: Vec2, split_at_deviation: f32) -> bo
 }
 
 fn flat_enough_cube(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, split_at_deviation: f32) -> bool {
-    let d1 = distance_point_to_line(p1, p0, p3);
-    let d2 = distance_point_to_line(p2, p0, p3);
-    d1.max(d2) <= split_at_deviation
+    let q1 = (-p0 + 3.0 * p1 + 3.0 * p2 - p3) * 0.25;
+    let d_q1 = distance_point_to_line(q1, p0, p3);
+    let d_p1 = distance_point_to_line(p1, p0, p3);
+    let d_p2 = distance_point_to_line(p2, p0, p3);
+    let delta3 = p3 - 3.0 * p2 + 3.0 * p1 - p0;
+    let approx_error = delta3.length() * (1.0 / 20.8);
+    // Empirically calibrated: a 16× tighter chord bound matches the segment
+    // count produced by the source glyph's quadratic outline of the same
+    // character.
+    let chord_threshold = split_at_deviation * 0.0625;
+    d_q1.max(d_p1).max(d_p2) <= chord_threshold && approx_error <= split_at_deviation
 }
 
 pub(crate) fn split_cube(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2) -> (Vec2, Vec2, Vec2, Vec2, Vec2) {

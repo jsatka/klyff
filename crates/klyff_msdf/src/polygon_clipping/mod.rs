@@ -83,9 +83,10 @@ pub(crate) fn remove_intersecting_shapes(
 
     // split segments at intersections
     for i in 0..state.splits.len() {
-        let Split { seg_index, pos, t } = state.splits[i];
+        let Split { seg_index, pos, .. } = state.splits[i];
         let seg = segments[seg_index];
-        let (seg1, seg2) = seg.split_at(t, pos);
+        // TODO: All quads are flattened to line segment. We accepts a small loss in fidelity for now.
+        let (seg1, seg2) = seg.split_at(pos);
         segments[seg_index] = seg1;
         segments.push(seg2);
     }
@@ -112,11 +113,7 @@ pub(crate) fn remove_intersecting_shapes(
 
 // TEMP: BVH-free brute scan for bench comparison. Per-segment AABB test
 // preserves the same filter semantics callers had before.
-fn visit_bvh(
-    segments: &[Segment],
-    test: &impl Fn(&Aabb) -> bool,
-    process: &mut impl FnMut(usize),
-) {
+fn visit_bvh(segments: &[Segment], test: &impl Fn(&Aabb) -> bool, process: &mut impl FnMut(usize)) {
     for (i, seg) in segments.iter().enumerate() {
         let aabb = Aabb::from_segment(*seg);
         if test(&aabb) {

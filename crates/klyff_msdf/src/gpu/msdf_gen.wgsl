@@ -24,7 +24,6 @@ struct VertexInput {
     @location(2) seg_from: u32,
     @location(3) seg_to: u32,
     @location(4) em_size: f32,
-    @location(5) bound_per_pixel: vec2<f32>,
 }
 
 struct VertexOutput {
@@ -33,7 +32,6 @@ struct VertexOutput {
     @location(1) @interpolate(flat) seg_from: u32,
     @location(2) @interpolate(flat) seg_to: u32,
     @location(3) @interpolate(flat) em_size: f32,
-    @location(4) @interpolate(flat) bound_per_pixel: vec2<f32>,
 }
 
 @vertex
@@ -44,7 +42,6 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.seg_from = in.seg_from;
     out.seg_to = in.seg_to;
     out.em_size = in.em_size;
-    out.bound_per_pixel = in.bound_per_pixel;
     return out;
 }
 
@@ -324,59 +321,18 @@ fn mtsdf_at(pos: vec2<f32>, seg_from: u32, seg_to: u32) -> vec4<f32> {
     return vec4<f32>(pseudo, true_signed);
 }
 
-fn median3(a: f32, b: f32, c: f32) -> f32 {
-    return max(min(a, b), min(max(a, b), c));
-}
-
-const SHARP_JUMP: f32 = 64.0 / 255.0;
-
-fn sharp_jump_count(a: vec3<f32>, b: vec3<f32>) -> u32 {
-    let d = abs(a - b);
-    var n: u32 = 0u;
-    if (d.x > SHARP_JUMP) { n = n + 1u; }
-    if (d.y > SHARP_JUMP) { n = n + 1u; }
-    if (d.z > SHARP_JUMP) { n = n + 1u; }
-    return n;
-}
-
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let pos = in.bound_pos;
     let em = in.em_size;
-    let dx = vec2<f32>(in.bound_per_pixel.x, 0.0);
-    // Framebuffer +y (one pixel down in memory) maps to bound -y, since the
-    // CPU writer flips Y when storing into the texture.
-    let dy = vec2<f32>(0.0, -in.bound_per_pixel.y);
 
-    let self_raw = mtsdf_at(pos, in.seg_from, in.seg_to);
-    let right_raw = mtsdf_at(pos + dx, in.seg_from, in.seg_to);
-    let down_raw = mtsdf_at(pos + dy, in.seg_from, in.seg_to);
-
-    let self_rgb = vec3<f32>(
-        norm_dist(self_raw.x, em),
-        norm_dist(self_raw.y, em),
-        norm_dist(self_raw.z, em),
+    let raw = mtsdf_at(pos, in.seg_from, in.seg_to);
+    let rgb = vec3<f32>(
+        norm_dist(raw.x, em),
+        norm_dist(raw.y, em),
+        norm_dist(raw.z, em),
     );
-    let right_rgb = vec3<f32>(
-        norm_dist(right_raw.x, em),
-        norm_dist(right_raw.y, em),
-        norm_dist(right_raw.z, em),
-    );
-    let down_rgb = vec3<f32>(
-        norm_dist(down_raw.x, em),
-        norm_dist(down_raw.y, em),
-        norm_dist(down_raw.z, em),
-    );
-    let alpha = norm_dist(self_raw.w, em);
-
-    let jx = sharp_jump_count(self_rgb, right_rgb);
-    let jy = sharp_jump_count(self_rgb, down_rgb);
-
-    var rgb = self_rgb;
-    if (jx >= 1u || jy >= 1u) {
-        let m = median3(self_rgb.x, self_rgb.y, self_rgb.z);
-        rgb = vec3<f32>(m, m, m);
-    }
+    let alpha = norm_dist(raw.w, em);
 
     return vec4<f32>(rgb, alpha);
 }

@@ -53,19 +53,19 @@ impl Segment {
         angle_of_segment(self.to - self.from)
     }
 
-    pub(crate) fn split_at(&self, t: f32, pos: Vec2) -> (Segment, Segment) {
+    pub(crate) fn split_at(&self, pos: Vec2) -> (Segment, Segment) {
         fn interpolate(a: Vec2, b: Vec2, t: f32) -> Vec2 {
             a + t * (b - a)
         }
 
         let seg1 = Segment {
             to: pos,
-            mid: interpolate(self.from, self.mid, t),
+            mid: self.from.midpoint(pos),
             ..*self
         };
         let seg2 = Segment {
             from: pos,
-            mid: interpolate(self.mid, self.to, t),
+            mid: pos.midpoint(self.to),
             prev_angle: Some(seg1.angle()),
             ..*self
         };

@@ -1,7 +1,7 @@
 //! MSDF calculation for a single position.
 
-use crate::math_segment::unsigned_dist_point_to_segment_sqr;
 use crate::math_curve::cross;
+use crate::math_segment::unsigned_dist_point_to_segment_sqr;
 use crate::segment_soa::SegmentSoa;
 
 use super::math_segment::{
@@ -160,67 +160,6 @@ pub(crate) fn compute_mtsdf(
         (norm_dist(result[2], em_size) * 255.) as u8,
         (norm_dist(closest_distance, em_size) * 255.) as u8,
     ]
-}
-
-/// Correct collisions that cause visual artifacts (Chlumsky's paper, chapter 4.4.3).
-///
-/// # Parameters
-/// - `colors`: The color buffer, flattened, indexed by (width * height + column) * stride + color component.
-/// - `width`: width of the buffer.
-/// - `height`: height of the buffer.
-/// - `stride`: number of bytes of one color. 3 for msdf and 4 for mtsdf.
-pub(crate) fn collision_correct(colors: &mut [u8], width: usize, height: usize, stride: usize) {
-    const SHARP_JUMP_THRESHOLD: u8 = 64;
-    fn sharp_jump(a: u8, b: u8) -> u8 {
-        let min = a.min(b);
-        let max = a.max(b);
-        let is_sharp = (max - min) > SHARP_JUMP_THRESHOLD;
-        if is_sharp { 1 } else { 0 }
-    }
-
-    #[inline]
-    fn process_x(colors: &mut [u8], width: usize, stride: usize, x: usize, y: usize) {
-        let this = (y * width + x) * stride;
-        let offsetx = (y * width + x + 1) * stride;
-        let sharp_jump_count_x = sharp_jump(colors[this], colors[offsetx])
-            + sharp_jump(colors[this + 1], colors[offsetx + 1])
-            + sharp_jump(colors[this + 2], colors[offsetx + 2]);
-        if sharp_jump_count_x >= 1 {
-            let median = median(colors[this], colors[this + 1], colors[this + 2]);
-            colors[this] = median;
-            colors[this + 1] = median;
-            colors[this + 2] = median;
-        }
-    }
-    #[inline]
-    fn process_y(colors: &mut [u8], width: usize, stride: usize, x: usize, y: usize) {
-        let this = (y * width + x) * stride;
-        let offsety = ((y + 1) * width + x) * stride;
-        let sharp_jump_count_y = sharp_jump(colors[this], colors[offsety])
-            + sharp_jump(colors[this + 1], colors[offsety + 1])
-            + sharp_jump(colors[this + 2], colors[offsety + 2]);
-        if sharp_jump_count_y >= 1 {
-            let median = median(colors[this], colors[this + 1], colors[this + 2]);
-            colors[this] = median;
-            colors[this + 1] = median;
-            colors[this + 2] = median;
-        }
-    }
-
-    for y in 0..(height - 1) {
-        for x in 0..(width - 1) {
-            process_x(colors, width, stride, x, y);
-            process_y(colors, width, stride, x, y);
-        }
-    }
-    for y in 0..(height - 1) {
-        let x = width - 1;
-        process_y(colors, width, stride, x, y);
-    }
-    for x in 0..(width - 1) {
-        let y = height - 1;
-        process_x(colors, width, stride, x, y);
-    }
 }
 
 /// Returns the most common value out of the three.

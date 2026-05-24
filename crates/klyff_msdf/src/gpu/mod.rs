@@ -1,3 +1,4 @@
+#![cfg(feature = "gpu")]
 use bytemuck::{Pod, Zeroable};
 
 use crate::generator::GlyphOutline;
@@ -38,8 +39,6 @@ struct Vertex {
     seg_from: u32,
     seg_to: u32,
     em_size: f32,
-    _pad: f32,
-    bound_per_pixel: [f32; 2],
 }
 
 #[derive(Default)]
@@ -102,7 +101,6 @@ impl MsdfGpuWriter {
                 2 => Uint32,    // seg_from
                 3 => Uint32,    // seg_to
                 4 => Float32,   // em_size
-                5 => Float32x2, // bound_per_pixel
             ],
         };
 
@@ -178,7 +176,6 @@ impl MsdfGpuWriter {
         // Y flip: memory row 0 corresponds to `total_h - 1` in CPU `y` indexing,
         // so the top of the framebuffer (uv.y = 0) maps to bound.max.y.
         let by = |uv_y: f32| bound.min.y + bound_size.y * (total_h - uv_y - py) / inner_h;
-        let bound_per_pixel = [bound_size.x / inner_w, bound_size.y / inner_h];
 
         // Clip-space corners of the region within its atlas layer.
         // Will be finalised in `write_glyphs` once the atlas size is known,
@@ -195,8 +192,6 @@ impl MsdfGpuWriter {
             seg_from,
             seg_to,
             em_size,
-            _pad: 0.0,
-            bound_per_pixel,
         };
 
         let layer = region.layer as usize;
@@ -205,10 +200,10 @@ impl MsdfGpuWriter {
         }
         let batch = &mut self.layers[layer];
         let v0 = batch.vertices.len() as u32;
-        batch.vertices.push(mk(pxmin, pymin, 0.0, 0.0));       // top-left
-        batch.vertices.push(mk(pxmax, pymin, total_w, 0.0));   // top-right
-        batch.vertices.push(mk(pxmin, pymax, 0.0, total_h));   // bottom-left
-        batch.vertices.push(mk(pxmax, pymax, total_w, total_h));// bottom-right
+        batch.vertices.push(mk(pxmin, pymin, 0.0, 0.0)); // top-left
+        batch.vertices.push(mk(pxmax, pymin, total_w, 0.0)); // top-right
+        batch.vertices.push(mk(pxmin, pymax, 0.0, total_h)); // bottom-left
+        batch.vertices.push(mk(pxmax, pymax, total_w, total_h)); // bottom-right
         batch.indices.push(v0);
         batch.indices.push(v0 + 2);
         batch.indices.push(v0 + 1);

@@ -20,6 +20,7 @@ pub struct SegmentCollector<'a> {
     color: SegmentColor,
     check_teardrop_state: CheckTeardropState,
     split_seg_at_deviation: f32,
+    reversed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -46,6 +47,7 @@ impl<'a> SegmentCollector<'a> {
             color: SegmentColor::BlueRed,
             check_teardrop_state: CheckTeardropState::NotStarted,
             split_seg_at_deviation,
+            reversed: false,
         }
     }
 
@@ -277,6 +279,40 @@ impl<'a> SegmentCollector<'a> {
                 seg.color = SegmentColor::White;
             }
         }
+
+        if self.reversed {
+            let start = self.current_subpath_start_at;
+            let n = self.segs.len() - start;
+            if n > 1 {
+                let was_corner: Vec<bool> = (1..n)
+                    .map(|k| self.segs[start + k].prev_angle.is_none())
+                    .collect();
+
+                for seg in &mut self.segs[start..] {
+                    std::mem::swap(&mut seg.from, &mut seg.to);
+                }
+                self.segs[start..].reverse();
+
+                self.segs[start].prev_angle = None;
+                for k_new in 1..n {
+                    let idx = start + k_new;
+                    if was_corner[n - k_new - 1] {
+                        self.segs[idx].prev_angle = None;
+                    } else {
+                        let prev = self.segs[idx - 1];
+                        self.segs[idx].prev_angle = Some(angle_of_segment(prev.to - prev.from));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Reverse the direction of all subsequently collected subpaths.
+    ///
+    /// Set this before collecting the outline. Pass in true for CFF/CFF2 glyphs and false for
+    /// GLYF.
+    pub fn set_reversed(&mut self, reversed: bool) {
+        self.reversed = reversed;
     }
 }
 

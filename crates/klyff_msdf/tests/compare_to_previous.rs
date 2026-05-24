@@ -35,6 +35,40 @@ fn icon_font() {
 }
 
 #[test]
+fn cjk_font_ttf() {
+    let chars = [
+        '人', '你', '好', '世', '界', '中', '国', '日', '本', '汉', '字', '大', '小', '上', '下',
+        '永', '龍', '鬱', '一', '二', '三', '十', '百', '千',
+    ];
+    for c in chars {
+        common::compare_font_render(
+            "NotoSansSC",
+            include_bytes!("../../../fonts/NotoSansSC-Regular.ttf"),
+            c,
+            &ref_image_path("NotoSansSC_ttf", c as u32),
+            &err_output_path("notosanssc_ttf_error"),
+        );
+    }
+}
+
+#[test]
+fn cjk_font_otf() {
+    let chars = [
+        '人', '你', '好', '世', '界', '中', '国', '日', '本', '汉', '字', '大', '小', '上', '下',
+        '永', '龍', '鬱', '一', '二', '三', '十', '百', '千',
+    ];
+    for c in chars {
+        common::compare_font_render(
+            "NotoSansSC",
+            include_bytes!("../../../fonts/NotoSansSC-Regular.otf"),
+            c,
+            &ref_image_path("NotoSansSC_otf", c as u32),
+            &err_output_path("notosanssc_otf_error"),
+        );
+    }
+}
+
+#[test]
 fn sans_font() {
     let standard = 0x0021..=0x007E;
     let ext_ascii = 0x00A1..=0x017F;

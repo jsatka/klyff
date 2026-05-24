@@ -107,6 +107,13 @@ impl<'a> OutlineProvider for SkrifaOutlineProvider<'a> {
             return Err(ReadGlyphOutlineError::NotFound);
         };
 
+        let format = outlines.format();
+        let reversed = match format {
+            Some(skrifa::outline::OutlineGlyphFormat::Cff)
+            | Some(skrifa::outline::OutlineGlyphFormat::Cff2) => true,
+            _ => false,
+        };
+        collector.set_reversed(reversed);
         glyph
             .draw(
                 skrifa::outline::DrawSettings::unhinted(
@@ -166,3 +173,4 @@ impl skrifa::outline::OutlinePen for SegmentCollector<'_> {
         self.close()
     }
 }
+

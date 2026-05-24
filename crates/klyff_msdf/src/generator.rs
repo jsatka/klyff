@@ -1,15 +1,12 @@
 use crate::{
     Aabb, OutlineProvider, ReadGlyphOutlineError,
     math_segment::Segment,
-    msdf::{collision_correct, compute_msdf, compute_mtsdf},
+    msdf::{compute_msdf, compute_mtsdf},
     polygon_clipping::{IntersectRemoveState, remove_intersecting_shapes},
     segment::SegmentCollector,
     segment_soa::SegmentSoa,
 };
 
-/// MSDF texture generator.
-///
-/// To avoid allocation, create one instance and reuse for across different glyphs' texture generation.
 #[derive(Default)]
 pub struct MsdfGenerator {
     cached_segment_vec: Vec<Segment>,
@@ -259,8 +256,6 @@ impl<'a> GlyphOutline<'a> {
             }
         }
 
-        collision_correct(&mut self.generator.cached_color, total_w, total_h, 3);
-
         &self.generator.cached_color
     }
 
@@ -300,8 +295,6 @@ impl<'a> GlyphOutline<'a> {
                 self.generator.cached_color[offset + 3] = color[3];
             }
         }
-
-        collision_correct(&mut self.generator.cached_color, total_w, total_h, 4);
 
         &self.generator.cached_color
     }
