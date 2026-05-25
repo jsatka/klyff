@@ -1,6 +1,6 @@
 use cosmic_text::{AttrsOwned, Shaping};
 
-use super::{DecodedGlyph, GlyphMap, Rect, Text, TextStyle};
+use super::{DecodedGlyph, Rect, Text, TextStyle};
 
 pub type GlyphStyleMap = Box<dyn Fn(DecodedGlyph, TextStyle) -> TextStyle>;
 
@@ -19,14 +19,12 @@ pub struct StyledText {
     pub region: Rect,
     pub scale: f32,
     pub custom_padding: Option<(usize, usize)>,
-    pub per_glyph_transform: Option<GlyphMap>,
     /// Screen-space rectangle used to normalise gradient positions. Vertex positions are mapped
     /// so that the rect's top-left corner is `(0, 0)` and its bottom-right corner is `(1, 1)`.
     ///
     /// When `None`, [`StyledText::region`] is used instead. Set this explicitly when multiple
     /// `StyledText` objects should share a single gradient that spans all of them.
     pub gradient_region: Option<Rect>,
-    pub per_glyph_styling: Option<GlyphStyleMap>,
 }
 
 impl StyledText {
@@ -41,7 +39,6 @@ impl StyledText {
             region: self.region,
             scale: self.scale,
             custom_padding: self.custom_padding,
-            per_glyph_transform: self.per_glyph_transform.as_deref(),
         }
     }
 
@@ -97,9 +94,7 @@ impl StyledTextBuilder {
                 region,
                 scale: 1.0,
                 custom_padding: None,
-                per_glyph_transform: None,
                 gradient_region: None,
-                per_glyph_styling: None,
             },
             spans: Vec::new(),
             styles: Vec::new(),
@@ -113,16 +108,6 @@ impl StyledTextBuilder {
 
     pub fn with_gradient_region(mut self, region: Option<Rect>) -> Self {
         self.inner.gradient_region = region;
-        self
-    }
-
-    pub fn with_per_glyph_styling(mut self, map: Option<GlyphStyleMap>) -> Self {
-        self.inner.per_glyph_styling = map;
-        self
-    }
-
-    pub fn with_per_glyph_transform(mut self, map: Option<GlyphMap>) -> Self {
-        self.inner.per_glyph_transform = map;
         self
     }
 

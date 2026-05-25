@@ -2,8 +2,8 @@
 //! no runtime panics occur.
 
 use klyff::{
-    Color, Features, Glow, GlyphColoring, Outline, Rect, Shadow, StyledText, TextRenderer,
-    TextStyle, TextureAtlas, TextureAtlasDescriptor,
+    Color, EncoderContext, Features, Glow, GlyphColoring, Outline, Rect, Shadow, StyledText,
+    TextRenderer, TextStyle, TextureAtlas, TextureAtlasDescriptor,
 };
 
 // ---------------------------------------------------------------------------
@@ -33,6 +33,8 @@ async fn request_device() -> Option<(wgpu::Device, wgpu::Queue)> {
 fn make_font_system() -> klyff::cosmic_text::FontSystem {
     let mut db = klyff::fontdb::Database::new();
     db.load_font_data(include_bytes!("../../../fonts/OpenSans-Regular.ttf").to_vec());
+    db.load_font_data(include_bytes!("../../../fonts/NotoSansSC-Regular.ttf").to_vec());
+    db.load_font_data(include_bytes!("../../../fonts/NotoColorEmoji.ttf").to_vec());
     klyff::cosmic_text::FontSystem::new_with_locale_and_db("en-US".to_string(), db)
 }
 
@@ -54,7 +56,7 @@ fn render_frame(
     queue: &wgpu::Queue,
     renderer: &mut TextRenderer,
     font_system: &mut klyff::cosmic_text::FontSystem,
-    text: &StyledText,
+    texts: &[StyledText],
 ) {
     let mut atlas = TextureAtlas::new(device, TextureAtlasDescriptor::default());
     let target = device.create_texture(&wgpu::TextureDescriptor {
@@ -76,13 +78,15 @@ fn render_frame(
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
 
     renderer.prepare(
-        &mut atlas,
-        device,
-        queue,
-        &mut encoder,
-        font_system,
+        EncoderContext {
+            atlas: &mut atlas,
+            device,
+            queue,
+            cmd_encoder: &mut encoder,
+            font_system,
+        },
         (WIDTH, HEIGHT),
-        std::iter::once(text),
+        texts,
     );
 
     {
@@ -172,7 +176,7 @@ macro_rules! render_test {
             let mut font_system = make_font_system();
             let text = make_text(&mut font_system, style());
             let mut renderer = TextRenderer::new(&device, SURFACE_FORMAT);
-            render_frame(&device, &queue, &mut renderer, &mut font_system, &text);
+            render_frame(&device, &queue, &mut renderer, &mut font_system, &[text]);
         }
     };
 }
@@ -200,7 +204,7 @@ macro_rules! multipass_render_test {
             let mut font_system = make_font_system();
             let text = make_text(&mut font_system, style());
             let mut renderer = TextRenderer::with_styling(features, &device, SURFACE_FORMAT);
-            render_frame(&device, &queue, &mut renderer, &mut font_system, &text);
+            render_frame(&device, &queue, &mut renderer, &mut font_system, &[text]);
         }
     };
 }
@@ -209,3 +213,83 @@ multipass_render_test!(render_stroke_out_multipass, Features::STROKE_OUT);
 multipass_render_test!(render_glow_out_multipass, Features::GLOW_OUT);
 multipass_render_test!(render_shadow_multipass, Features::SHADOW);
 multipass_render_test!(render_all_multipass, Features::all());
+
+// ---------------------------------------------------------------------------
+// Multi-style / script coverage tests
+// ---------------------------------------------------------------------------
+
+fn alt_style() -> TextStyle {
+    TextStyle {
+        color: GlyphColoring::Solid(Color::from_rgb(0.2, 0.9, 0.4)),
+        stroke_out: Outline {
+            color: GlyphColoring::Solid(Color::from_rgb(0.0, 0.3, 0.1)),
+            width: 0.08,
+            roundness: 0.5,
+        },
+        ..Default::default()
+    }
+}
+
+fn make_multi_style_text(font_system: &mut klyff::cosmic_text::FontSystem) -> StyledText {
+    use klyff::cosmic_text::{Attrs, Family, Metrics};
+
+    let default_attrs = Attrs::new().family(Family::Name("Open Sans"));
+    klyff::StyledTextBuilder::new(
+        Rect::from_xywh(0.0, 0.0, WIDTH as f32, HEIGHT as f32),
+        font_system,
+        Metrics::new(48.0, 60.0),
+    )
+    .push_text("kly", &default_attrs, style())
+    .push_text("ff", &default_attrs, alt_style())
+    .finish(font_system, &default_attrs)
+}
+
+fn make_text_with_font(
+    font_system: &mut klyff::cosmic_text::FontSystem,
+    content: &str,
+    family: &str,
+) -> StyledText {
+    use klyff::cosmic_text::{Attrs, Family, Metrics};
+
+    let default_attrs = Attrs::new().family(Family::Name(family));
+    klyff::StyledTextBuilder::new(
+        Rect::from_xywh(0.0, 0.0, WIDTH as f32, HEIGHT as f32),
+        font_system,
+        Metrics::new(48.0, 60.0),
+    )
+    .push_text(content, &default_attrs, style())
+    .finish(font_system, &default_attrs)
+}
+
+#[test]
+fn render_multiple_styles() {
+    let Some((device, queue)) = pollster::block_on(request_device()) else {
+        return;
+    };
+    let mut font_system = make_font_system();
+    let text = make_multi_style_text(&mut font_system);
+    let mut renderer = TextRenderer::new(&device, SURFACE_FORMAT);
+    render_frame(&device, &queue, &mut renderer, &mut font_system, &[text]);
+}
+
+#[test]
+fn render_cjk() {
+    let Some((device, queue)) = pollster::block_on(request_device()) else {
+        return;
+    };
+    let mut font_system = make_font_system();
+    let text = make_text_with_font(&mut font_system, "你好世界", "Noto Sans SC");
+    let mut renderer = TextRenderer::new(&device, SURFACE_FORMAT);
+    render_frame(&device, &queue, &mut renderer, &mut font_system, &[text]);
+}
+
+#[test]
+fn render_emoji() {
+    let Some((device, queue)) = pollster::block_on(request_device()) else {
+        return;
+    };
+    let mut font_system = make_font_system();
+    let text = make_text_with_font(&mut font_system, "😀🎉🚀", "Noto Color Emoji");
+    let mut renderer = TextRenderer::new(&device, SURFACE_FORMAT);
+    render_frame(&device, &queue, &mut renderer, &mut font_system, &[text]);
+}

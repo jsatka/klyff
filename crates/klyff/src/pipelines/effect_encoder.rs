@@ -44,6 +44,7 @@ struct GlyphEffectGpu {
     max_alpha_dist_range: [f32; 2],
     offset: [f32; 2],
     roundness: f32,
+    _pad: [f32; 3],
 }
 
 impl GlyphEffectGpu {
@@ -68,6 +69,7 @@ impl GlyphEffectGpu {
             max_alpha_dist_range: [e.max_alpha_dist_range.0, e.max_alpha_dist_range.1],
             offset: e.offset.to_array(),
             roundness: e.roundness,
+            _pad: [0.0; 3],
         }
     }
 }
@@ -191,7 +193,6 @@ impl EffectEncoder {
                     i
                 }
             };
-
             let rect = decoded_glyph.glyph_rect;
             let region = glyph_effect.gradient_region;
             let rw = region.max.x - region.min.x;

@@ -164,7 +164,9 @@ impl MeshEncoder {
     pub fn encode<'txt>(
         &mut self,
         ctx: EncoderContext<'_>,
+        msdf_generator: &mut klyff_msdf::MsdfGenerator,
         texts: impl IntoIterator<Item = Text<'txt>>,
+        mut per_glyph_transform: impl FnMut(DecodedGlyph, &mut [glam::Vec2; 4]),
     ) {
         ctx.atlas.start_of_frame();
         self.msdf_vertex_write.clear();
@@ -192,7 +194,7 @@ impl MeshEncoder {
                     let cached_glyph = match ctx.atlas.retrieve_or_generate_glyph(
                         GlyphKey::from_glyph(glyph),
                         &font_data,
-                        ctx.msdf_generator,
+                        msdf_generator,
                         padding,
                         ctx.device,
                         ctx.queue,
@@ -271,7 +273,7 @@ impl MeshEncoder {
                         )
                     };
 
-                    let mut decoded_glyph = DecodedGlyph {
+                    let decoded_glyph = DecodedGlyph {
                         glyph_rect: rect,
                         text_id: text.id,
                         metadata: glyph.metadata,
@@ -280,9 +282,7 @@ impl MeshEncoder {
                         text_rect: text.region,
                         em_size,
                     };
-                    if let Some(map) = text.per_glyph_transform {
-                        map(&mut decoded_glyph);
-                    }
+                    let rect = decoded_glyph.glyph_rect;
 
                     let uvws = [
                         glam::vec3(uv.min.x, uv.min.y, region.layer as f32),
@@ -290,12 +290,14 @@ impl MeshEncoder {
                         glam::vec3(uv.max.x, uv.min.y, region.layer as f32),
                         glam::vec3(uv.max.x, uv.max.y, region.layer as f32),
                     ];
-                    let positions = [
+                    let mut positions = [
                         glam::vec2(rect.min.x, rect.min.y),
                         glam::vec2(rect.min.x, rect.max.y),
                         glam::vec2(rect.max.x, rect.min.y),
                         glam::vec2(rect.max.x, rect.max.y),
                     ];
+                    per_glyph_transform(decoded_glyph, &mut positions);
+
                     if is_msdf {
                         for (uvw, screen_pos) in std::iter::zip(uvws, positions) {
                             let vertex = VertexDataMsdf {

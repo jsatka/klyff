@@ -116,62 +116,64 @@ impl TextRenderer {
     }
 
     /// Prepare the renderer for rendering a set of text instances. Call once per frame.
-    pub fn prepare<'a>(
+    pub fn prepare(
         &mut self,
-        atlas: &mut TextureAtlas,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        cmd_encoder: &mut wgpu::CommandEncoder,
-        font_system: &mut cosmic_text::FontSystem,
+        ctx: EncoderContext<'_>,
         surface_size: (u32, u32),
-        styled_texts: impl IntoIterator<Item = &'a StyledText>,
+        styled_texts: &[StyledText],
     ) {
-        let mut styles_scratch: Vec<&StyledText> = Vec::new();
+        self.prepare_with_glyph_transform(ctx, surface_size, styled_texts, |_, _| {}, |_, _| {});
+    }
 
-        {
-            let ctx = EncoderContext {
-                atlas,
-                msdf_generator: &mut self.msdf_generator,
-                device,
-                queue,
-                cmd_encoder,
-                font_system,
-            };
-            self.mesh_encoder.encode(
-                ctx,
-                styled_texts.into_iter().enumerate().map(|(i, st)| {
-                    styles_scratch.push(st);
-                    st.as_text(i as u64)
-                }),
-            );
-        }
+    pub fn prepare_with_glyph_transform(
+        &mut self,
+        context: EncoderContext<'_>,
+        surface_size: (u32, u32),
+        styled_texts: &[StyledText],
+        per_glyph_transform: impl FnMut(DecodedGlyph, &mut [glam::Vec2; 4]),
+        mut per_glyph_styling: impl FnMut(DecodedGlyph, &mut TextStyle),
+    ) {
+        let ctx = EncoderContext {
+            atlas: &mut *context.atlas,
+            device: context.device,
+            queue: context.queue,
+            cmd_encoder: context.cmd_encoder,
+            font_system: context.font_system,
+        };
+        self.mesh_encoder.encode(
+            ctx,
+            &mut self.msdf_generator,
+            styled_texts
+                .iter()
+                .enumerate()
+                .map(|(i, st)| st.as_text(i as u64)),
+            per_glyph_transform,
+        );
         self.screen_size_uniform
-            .encode(queue, surface_size.0, surface_size.1);
+            .encode(context.queue, surface_size.0, surface_size.1);
 
         let fallback_style = TextStyle::default();
-        let styles_scratch = &styles_scratch;
         let mesh_encoder = &self.mesh_encoder;
-        let msdf_generator = &mut self.msdf_generator;
 
         Self::passes_mut(&mut self.msdf_passes, |pass| {
             let ctx = EncoderContext {
-                atlas,
-                msdf_generator,
-                device,
-                queue,
-                cmd_encoder,
-                font_system,
+                atlas: &mut *context.atlas,
+                device: context.device,
+                queue: context.queue,
+                cmd_encoder: context.cmd_encoder,
+                font_system: context.font_system,
             };
             let builder = pass.effect_builder;
             pass.encoder.encode(ctx, mesh_encoder, |glyph| {
-                let st = styles_scratch.get(glyph.text_id as usize).copied();
-                let style = st
-                    .map(|st| st.style_at(glyph.metadata))
-                    .unwrap_or(&fallback_style);
+                let st = styled_texts.get(glyph.text_id as usize);
+                let mut style = st
+                    .map(|st| *st.style_at(glyph.metadata))
+                    .unwrap_or(fallback_style);
+                per_glyph_styling(glyph, &mut style);
                 let gradient_region = st
                     .and_then(|st| st.gradient_region)
                     .unwrap_or(glyph.text_rect);
-                builder(style, &glyph, gradient_region)
+                builder(&style, &glyph, gradient_region)
             });
         });
     }

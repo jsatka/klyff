@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use klyff::Features;
+use klyff::{EncoderContext, Features};
 use pollster::FutureExt as _;
 use winit::{
     application::ApplicationHandler,
@@ -164,14 +164,26 @@ impl State {
                 label: Some("render encoder"),
             });
 
-        self.text_resources.prepare(
-            &mut self.atlas,
-            &self.device,
-            &self.queue,
-            &mut encoder,
-            &mut self.font_system,
+        self.text_resources.prepare_with_glyph_transform(
+            EncoderContext {
+                atlas: &mut self.atlas,
+                device: &self.device,
+                queue: &self.queue,
+                cmd_encoder: &mut encoder,
+                font_system: &mut self.font_system,
+            },
             (self.surface_config.width, self.surface_config.height),
-            std::iter::once(&self.text),
+            std::slice::from_ref(&self.text),
+            |glyph, positions| {
+                let dy = (glyph.glyph_index_in_text as f32 / 5.0).sin() * 100.0;
+                for pos in positions {
+                    *pos += glam::vec2(0.0, dy);
+                }
+            },
+            |glyph, style| {
+                let dc = (glyph.glyph_index_in_text as f32 / 10.0).cos() * 0.5 + 0.5;
+                style.color = klyff::GlyphColoring::Solid(klyff::Color::from_rgba(dc, dc, dc, 1.0));
+            },
         );
 
         {

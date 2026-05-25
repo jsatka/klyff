@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use klyff::EncoderContext;
 use pollster::FutureExt as _;
 use winit::{
     application::ApplicationHandler,
@@ -165,13 +166,15 @@ impl State {
             });
 
         self.text_renderer.prepare(
-            &mut self.atlas,
-            &self.device,
-            &self.queue,
-            &mut encoder,
-            &mut self.font_system,
+            EncoderContext {
+                atlas: &mut self.atlas,
+                device: &self.device,
+                queue: &self.queue,
+                cmd_encoder: &mut encoder,
+                font_system: &mut self.font_system,
+            },
             (self.surface_config.width, self.surface_config.height),
-            std::iter::once(&self.text),
+            std::slice::from_ref(&self.text),
         );
 
         {

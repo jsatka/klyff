@@ -17,7 +17,6 @@ pub use crate::DecodedGlyph;
 /// Resources borrowed during encoding.
 pub struct EncoderContext<'a> {
     pub atlas: &'a mut TextureAtlas,
-    pub msdf_generator: &'a mut klyff_msdf::MsdfGenerator,
     pub device: &'a wgpu::Device,
     pub queue: &'a wgpu::Queue,
     pub cmd_encoder: &'a mut wgpu::CommandEncoder,

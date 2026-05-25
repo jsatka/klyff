@@ -33,5 +33,4 @@ pub struct Text<'a> {
     pub region: Rect,
     pub scale: f32,
     pub custom_padding: Option<(usize, usize)>,
-    pub per_glyph_transform: Option<&'a dyn Fn(&mut DecodedGlyph)>,
 }
