@@ -127,10 +127,8 @@ fn bench_scenario(c: &mut Criterion, scenario: &Scenario) {
                         Ok(o) => o,
                         Err(_) => continue,
                     };
-                    let inner_w =
-                        (outline.width_em() * PPEM).round().max(1.0) as u32;
-                    let inner_h =
-                        (outline.height_em() * PPEM).round().max(1.0) as u32;
+                    let inner_w = (outline.width_em() * PPEM).round().max(1.0) as u32;
+                    let inner_h = (outline.height_em() * PPEM).round().max(1.0) as u32;
                     let w = inner_w + PADDING_X as u32 * 2;
                     let h = inner_h + PADDING_Y as u32 * 2;
                     if cursor_x + w > tex_size {
@@ -156,19 +154,24 @@ fn bench_scenario(c: &mut Criterion, scenario: &Scenario) {
                     writer.add_glyph(outline, region);
                 }
 
-                let mut encoder = gpu
-                    .device
-                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                        label: Some("bench encoder"),
-                    });
-                writer.write_glyphs(&gpu.device, &gpu.queue, &mut encoder, &texture);
+                let mut encoder =
+                    gpu.device
+                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("bench encoder"),
+                        });
+                writer.write_glyphs_mtsdf(&gpu.device, &gpu.queue, &mut encoder, &texture);
                 let cb = encoder.finish();
                 gpu.queue.submit([cb]);
-                gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                gpu.device
+                    .poll(wgpu::PollType::wait_indefinitely())
+                    .unwrap();
             });
         });
     } else {
-        eprintln!("no wgpu adapter available; skipping {} klyff_gpu", scenario.name);
+        eprintln!(
+            "no wgpu adapter available; skipping {} klyff_gpu",
+            scenario.name
+        );
     }
 
     group.finish();
@@ -188,16 +191,15 @@ impl GpuCtx {
             compatible_surface: None,
         }))
         .ok()?;
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                label: Some("bench device"),
-                required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits::default(),
-                memory_hints: wgpu::MemoryHints::Performance,
-                trace: wgpu::Trace::Off,
-                experimental_features: wgpu::ExperimentalFeatures::disabled(),
-            }))
-            .ok()?;
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("bench device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            trace: wgpu::Trace::Off,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        }))
+        .ok()?;
         Some(Self { device, queue })
     }
 }

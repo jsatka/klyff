@@ -213,7 +213,7 @@ impl MsdfGpuWriter {
     }
 
     /// Upload all queued glyphs and run a render pass per touched atlas layer.
-    pub fn write_glyphs(
+    pub fn write_glyphs_mtsdf(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -347,6 +347,46 @@ impl MsdfGpuWriter {
             l.vertices.clear();
             l.indices.clear();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shader_compiles() {
+        let instance = wgpu::Instance::default();
+        let Some(adapter) =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                force_fallback_adapter: false,
+                compatible_surface: None,
+            }))
+            .ok()
+        else {
+            eprintln!("no wgpu adapter available; skipping shader_compiles");
+            return;
+        };
+        let (device, _queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                label: Some("klyff_msdf shader compile test device"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::default(),
+                memory_hints: wgpu::MemoryHints::Performance,
+                trace: wgpu::Trace::Off,
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            }))
+            .expect("request_device");
+
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let _writer = MsdfGpuWriter::new(&device);
+        let err = pollster::block_on(device.pop_error_scope());
+        assert!(
+            err.is_none(),
+            "shader/pipeline failed validation: {:?}",
+            err
+        );
     }
 }
 

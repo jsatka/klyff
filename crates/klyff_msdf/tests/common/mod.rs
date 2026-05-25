@@ -1,4 +1,8 @@
-mod compare;
+#![allow(dead_code)]
+
+pub mod compare;
+#[cfg(feature = "gpu")]
+pub mod gpu;
 
 use compare::{LumaImageBuffer, compare_image};
 use image::GenericImage;
@@ -171,19 +175,21 @@ Deviation ratio: MSDF = {msdf_deviation}, MTSDF Pseudo = {mtsdf_pseudo_deviation
     }
 }
 
-fn dist_to_color(m: u8, em_size: f32) -> u8 {
+pub fn dist_to_color(m: u8, em_size: f32) -> u8 {
     let dist = ((m as f32) / 255. - 0.5) * (em_size * 0.25);
     let w = (dist / (em_size * 0.006)).clamp(-1., 1.);
     ((w + 1.) / 2. * 255.) as u8
 }
 
-fn to_dyn_image(data: Vec<u8>, width: u32, height: u32) -> image::DynamicImage {
+#[allow(dead_code)]
+pub fn to_dyn_image(data: Vec<u8>, width: u32, height: u32) -> image::DynamicImage {
     image::DynamicImage::ImageLuma8(
         image::GrayImage::from_raw(width, height, data).expect("Valid image data"),
     )
 }
 
-fn dump_image(output: &std::path::Path, name: &str, id: u32, images: &[image::DynamicImage]) {
+#[allow(dead_code)]
+pub fn dump_image(output: &std::path::Path, name: &str, id: u32, images: &[image::DynamicImage]) {
     let width = images.iter().map(|x| x.width()).sum::<u32>();
     let height = images.iter().map(|x| x.height()).max().expect("Not empty");
 

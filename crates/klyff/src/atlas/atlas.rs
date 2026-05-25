@@ -276,7 +276,7 @@ impl TextureAtlas {
         encoder: &mut wgpu::CommandEncoder,
     ) {
         self.gpu_write
-            .write_glyphs(device, queue, encoder, &self.texture);
+            .write_glyphs_mtsdf(device, queue, encoder, &self.texture);
     }
 }
 

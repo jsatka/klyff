@@ -44,6 +44,14 @@ fn band(v: u8) -> u8 {
 }
 
 pub fn compare_image(img1: &LumaImageBuffer<'_>, img2: &LumaImageBuffer<'_>) -> (bool, f32) {
+    compare_image_with_threshold(img1, img2, MAX_DEVIATION_RATIO)
+}
+
+pub fn compare_image_with_threshold(
+    img1: &LumaImageBuffer<'_>,
+    img2: &LumaImageBuffer<'_>,
+    max_deviation_ratio: f32,
+) -> (bool, f32) {
     let (img1_fromx, img1_fromy, img1_tox, img1_toy) = trim(img1);
     let (img2_fromx, img2_fromy, img2_tox, img2_toy) = trim(img2);
 
@@ -88,5 +96,5 @@ pub fn compare_image(img1: &LumaImageBuffer<'_>, img2: &LumaImageBuffer<'_>) -> 
     }
 
     let ratio = deviations as f32 / total as f32;
-    return (ratio <= MAX_DEVIATION_RATIO, ratio);
+    return (ratio <= max_deviation_ratio, ratio);
 }
