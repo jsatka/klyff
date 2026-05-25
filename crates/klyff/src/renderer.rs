@@ -36,18 +36,24 @@ pub struct TextRenderer {
     msdf_generator: klyff_msdf::MsdfGenerator,
     mesh_encoder: MeshEncoder,
     msdf_passes: Box<MsdfPasses>,
-    msdf_shared_pipeline: MsdfTextPipeline,
+    msdf_pipeline: MsdfTextPipeline,
     rasterized_pipeline: RasterizedTextPipeline,
     screen_size_uniform: ScreenSizeUniform,
 }
 
 impl TextRenderer {
     pub fn new(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -> Self {
-        let mesh_encoder = MeshEncoder::new(device);
         let rasterized_pipeline = RasterizedTextPipeline::new(device, surface_format);
+        let msdf_pipeline = MsdfTextPipeline::new(device, surface_format);
+        Self::with_custom_pipeline(device, msdf_pipeline, rasterized_pipeline)
+    }
 
-        let msdf_shared_pipeline = MsdfTextPipeline::new(device, surface_format);
-
+    pub fn with_custom_pipeline(
+        device: &wgpu::Device,
+        msdf_pipeline: MsdfTextPipeline,
+        rasterized_pipeline: RasterizedTextPipeline,
+    ) -> Self {
+        let mesh_encoder = MeshEncoder::new(device);
         Self {
             enabled_features: Features::empty(),
             msdf_generator: klyff_msdf::MsdfGenerator::new(),
@@ -56,7 +62,7 @@ impl TextRenderer {
                 encoder: EffectEncoder::new(device),
                 effect_builder: effect_fill,
             })),
-            msdf_shared_pipeline,
+            msdf_pipeline,
             rasterized_pipeline,
             screen_size_uniform: ScreenSizeUniform::new(device),
         }
@@ -76,7 +82,7 @@ impl TextRenderer {
     ) -> Self {
         let mesh_encoder = MeshEncoder::new(device);
         let rasterized_pipeline = RasterizedTextPipeline::new(device, surface_format);
-        let msdf_shared_pipeline = MsdfTextPipeline::new(device, surface_format);
+        let msdf_pipeline = MsdfTextPipeline::new(device, surface_format);
 
         let make_pass = |builder: fn(&TextStyle, &DecodedGlyph, Rect) -> GlyphEffect| -> MsdfPass {
             MsdfPass {
@@ -109,7 +115,7 @@ impl TextRenderer {
             msdf_generator: klyff_msdf::MsdfGenerator::new(),
             mesh_encoder,
             msdf_passes: Box::new(multi),
-            msdf_shared_pipeline,
+            msdf_pipeline,
             rasterized_pipeline,
             screen_size_uniform: ScreenSizeUniform::new(device),
         }
@@ -185,7 +191,7 @@ impl TextRenderer {
 
         match self.msdf_passes.as_ref() {
             MsdfPasses::Single(p) => {
-                self.msdf_shared_pipeline.render(
+                self.msdf_pipeline.render(
                     pass,
                     atlas,
                     &self.screen_size_uniform,
@@ -213,7 +219,7 @@ impl TextRenderer {
                 .into_iter()
                 .flatten()
                 {
-                    self.msdf_shared_pipeline.render(
+                    self.msdf_pipeline.render(
                         pass,
                         atlas,
                         &self.screen_size_uniform,
