@@ -15,6 +15,7 @@ swash.workspace = true
 log.workspace = true
 bytemuck.workspace = true
 bitflags.workspace = true
+profiling.workspace = true
 
 [dev-dependencies]
 pollster.workspace = true

@@ -217,6 +217,7 @@ impl TextureAtlas {
     }
 
     pub(super) fn grow_size(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) {
+        profiling::scope!("TextureAtlas::grow_size");
         let usage = self.texture.usage();
         let old_size = self.current_size;
         self.current_size = grow_size(self.current_size, self.max_size);
@@ -275,6 +276,7 @@ impl TextureAtlas {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
     ) {
+        profiling::scope!("TextureAtlas::write_glyphs");
         self.gpu_write
             .write_glyphs_mtsdf(device, queue, encoder, &self.texture);
     }

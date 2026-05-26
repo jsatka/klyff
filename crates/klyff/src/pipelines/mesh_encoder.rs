@@ -168,6 +168,7 @@ impl MeshEncoder {
         texts: impl IntoIterator<Item = Text<'txt>>,
         mut per_glyph_transform: impl FnMut(&DecodedGlyph, &mut [glam::Vec2; 4]),
     ) {
+        profiling::scope!("MeshEncoder::encode");
         ctx.atlas.start_of_frame();
         self.msdf_vertex_write.clear();
         self.msdf_index_write.clear();
@@ -179,6 +180,8 @@ impl MeshEncoder {
         let mut msdf_vertex_idx: u16 = 0;
         let mut rasterized_vertex_idx: u16 = 0;
 
+        {
+        profiling::scope!("MeshEncoder::layout_loop");
         for text in texts {
             let padding = text.custom_padding;
             let mut glyph_index = 0;
@@ -319,7 +322,10 @@ impl MeshEncoder {
                 glyph.text_rect_tight = text_rect_tight;
             }
         }
+        }
 
+        {
+        profiling::scope!("MeshEncoder::emit_vertices");
         for glyph in self.decoded_glyphs_msdf.iter() {
             let (uv, layer) = &glyph.uvw;
             let rect = &glyph.glyph_rect;
@@ -386,10 +392,12 @@ impl MeshEncoder {
             ]);
             rasterized_vertex_idx += 4;
         }
+        }
 
         ctx.atlas
             .write_glyphs(ctx.device, ctx.queue, ctx.cmd_encoder);
 
+        profiling::scope!("MeshEncoder::upload");
         self.msdf_index_count = self.msdf_index_write.len() as u32;
         if !self.msdf_vertex_write.is_empty() {
             upload_buf(

@@ -151,6 +151,7 @@ impl MsdfGpuWriter {
 
     /// Queue a glyph to be rasterized into `region` on the next `write_glyphs`.
     pub fn add_glyph(&mut self, outline: GlyphOutline<'_>, region: AtlasRegion) {
+        profiling::scope!("GpuMsdfWriter::add_glyph");
         let segs = outline.segments();
         let soa = outline.soa();
         let em_size = outline.em_size_raw();
@@ -220,6 +221,7 @@ impl MsdfGpuWriter {
         encoder: &mut wgpu::CommandEncoder,
         texture: &wgpu::Texture,
     ) {
+        profiling::scope!("GpuMsdfWriter::write_glyphs_mtsdf");
         if self.layers.iter().all(|l| l.indices.is_empty()) {
             return;
         }

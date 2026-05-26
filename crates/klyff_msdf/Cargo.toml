@@ -12,6 +12,7 @@ skrifa = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }
 bytemuck = { workspace = true, optional = true }
 glam.workspace = true
+profiling = { workspace = true }
 
 [dev-dependencies]
 proptest.workspace = true

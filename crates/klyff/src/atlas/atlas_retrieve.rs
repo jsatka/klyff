@@ -190,6 +190,7 @@ impl TextureAtlas {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
     ) -> Result<CachedGlyph, WriteGlyphError> {
+        profiling::scope!("TextureAtlas::retrieve_or_generate_glyph");
         if self.empty_glyphs.contains(&(key.font, key.id.into())) {
             return Ok(CachedGlyph::EmptyGlyph);
         }
@@ -240,10 +241,14 @@ impl TextureAtlas {
             )
             .units_per_em as f32;
 
-        match generator.read_glyph(&klyff_msdf::SkrifaOutlineProvider::new(
-            font_ref,
-            key.id.into(),
-        )) {
+        let read_glyph_result = {
+            profiling::scope!("MsdfGenerator::read_glyph (call site)");
+            generator.read_glyph(&klyff_msdf::SkrifaOutlineProvider::new(
+                font_ref,
+                key.id.into(),
+            ))
+        };
+        match read_glyph_result {
             Ok(outline) => {
                 let width_em = outline.width_em();
                 let height_em = outline.height_em();
@@ -297,6 +302,7 @@ impl TextureAtlas {
                     self.empty_glyphs.insert((key.font, key.id.into()));
                     return Ok(CachedGlyph::EmptyGlyph);
                 };
+                profiling::scope!("swash rasterize");
                 let context = &mut self.scale_context;
                 let mut scaler = context.builder(swash_ref).size(key.font_size()).build();
                 let Some(image) = swash::scale::Render::new(&[
@@ -344,6 +350,7 @@ impl TextureAtlas {
                     height as u32,
                     region.layer
                 );
+                profiling::scope!("rasterized bitmap write_texture");
                 queue.write_texture(
                     wgpu::TexelCopyTextureInfo {
                         texture: &self.texture,
@@ -392,6 +399,7 @@ impl TextureAtlas {
         (width, height): (usize, usize),
         (padding_x, padding_y): (usize, usize),
     ) -> Option<(AtlasRegion, etagere::AllocId)> {
+        profiling::scope!("TextureAtlas::try_allocate");
         // Reserve a gutter of unwritten texels around each allocation so linear
         // sampling at a glyph's UV edge never reaches a neighbour. The region we
         // record (and that UVs are built from) covers only the inner `width`/`height`.

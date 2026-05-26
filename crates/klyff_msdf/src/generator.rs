@@ -86,6 +86,7 @@ impl MsdfGenerator {
         &'a mut self,
         provider: &Provider,
     ) -> Result<GlyphOutline<'a>, ReadGlyphOutlineError<Provider::ReadFontError>> {
+        profiling::scope!("MsdfGenerator::read_glyph");
         self.cached_segment_vec.clear();
 
         let em_size = provider.length_per_em();
@@ -222,6 +223,7 @@ impl<'a> GlyphOutline<'a> {
     /// # Returns
     /// The raw bytes data in row-major, RGB format (indexed by `(x + y * width) * 3`).
     pub fn generate_msdf(&mut self, size: AtlasRegionSize, pixel_format: MsdfPixelFormat) -> &[u8] {
+        profiling::scope!("GlyphOutline::generate_msdf");
         let total_w = size.total_width();
         let total_h = size.total_height();
         self.generator
@@ -267,6 +269,7 @@ impl<'a> GlyphOutline<'a> {
     /// # Returns
     /// The raw bytes data in row-major, RGBA format (indexed by `(x + y * width) * 4`).
     pub fn generate_mtsdf(&mut self, size: AtlasRegionSize) -> &[u8] {
+        profiling::scope!("GlyphOutline::generate_mtsdf");
         let total_w = size.total_width();
         let total_h = size.total_height();
         self.generator.cached_color.resize(total_w * total_h * 4, 0);

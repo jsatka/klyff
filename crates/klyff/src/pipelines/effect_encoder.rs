@@ -175,22 +175,26 @@ impl EffectEncoder {
         mesh_encoder: &MeshEncoder,
         mut glyph_effect_map: impl FnMut(DecodedGlyph) -> GlyphEffect,
     ) {
+        profiling::scope!("EffectEncoder::encode");
         self.content_write.clear();
         self.effect_index_write.clear();
         self.index_lookup.clear();
 
         for decoded_glyph in mesh_encoder.decoded_glyphs_msdf() {
             let glyph_effect = glyph_effect_map(*decoded_glyph);
-            let index = match self.index_lookup.iter().position(|e| e == &glyph_effect) {
-                Some(i) => i as u32,
-                None => {
-                    let i = self.index_lookup.len() as u32;
-                    self.index_lookup.push(glyph_effect);
-                    self.content_write
-                        .extend(bytemuck::bytes_of(&GlyphEffectGpu::from_effect(
-                            &glyph_effect,
-                        )));
-                    i
+            let index = {
+                profiling::scope!("EffectEncoder::dedup_lookup");
+                match self.index_lookup.iter().position(|e| e == &glyph_effect) {
+                    Some(i) => i as u32,
+                    None => {
+                        let i = self.index_lookup.len() as u32;
+                        self.index_lookup.push(glyph_effect);
+                        self.content_write
+                            .extend(bytemuck::bytes_of(&GlyphEffectGpu::from_effect(
+                                &glyph_effect,
+                            )));
+                        i
+                    }
                 }
             };
             let rect = decoded_glyph.glyph_rect;
@@ -218,6 +222,7 @@ impl EffectEncoder {
                 .extend(bytemuck::bytes_of(&GlyphEffectGpu::zeroed()));
         }
 
+        profiling::scope!("EffectEncoder::upload");
         let reallocated = upload_buf(
             ctx.device,
             ctx.queue,

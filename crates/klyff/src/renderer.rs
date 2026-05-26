@@ -139,6 +139,7 @@ impl TextRenderer {
         per_glyph_transform: impl FnMut(&DecodedGlyph, &mut [glam::Vec2; 4]),
         mut per_glyph_styling: impl FnMut(&DecodedGlyph, &mut TextStyle),
     ) {
+        profiling::scope!("TextRenderer::prepare_with_glyph_transform");
         let ctx = EncoderContext {
             atlas: &mut *context.atlas,
             device: context.device,
@@ -162,6 +163,7 @@ impl TextRenderer {
         let mesh_encoder = &self.mesh_encoder;
 
         Self::passes_mut(&mut self.msdf_passes, |pass| {
+            profiling::scope!("TextRenderer::msdf_pass");
             let ctx = EncoderContext {
                 atlas: &mut *context.atlas,
                 device: context.device,
@@ -186,6 +188,7 @@ impl TextRenderer {
 
     /// Record draw calls for the prepared frame into `pass`.
     pub fn render<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, atlas: &'a TextureAtlas) {
+        profiling::scope!("TextRenderer::render");
         self.rasterized_pipeline
             .render(pass, atlas, &self.screen_size_uniform, &self.mesh_encoder);
 
