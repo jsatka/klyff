@@ -4,7 +4,7 @@ mod text;
 
 pub use style::{Glow, GlyphColoring, Outline, Shadow, TextStyle};
 pub use styled_text::{GlyphStyleMap, StyledText, StyledTextBuilder};
-pub use text::{DecodedGlyph, GlyphMap, Text};
+pub use text::{DecodedGlyph, Text};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {

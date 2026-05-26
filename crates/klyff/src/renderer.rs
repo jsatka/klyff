@@ -136,8 +136,8 @@ impl TextRenderer {
         context: EncoderContext<'_>,
         surface_size: (u32, u32),
         styled_texts: &[StyledText],
-        per_glyph_transform: impl FnMut(DecodedGlyph, &mut [glam::Vec2; 4]),
-        mut per_glyph_styling: impl FnMut(DecodedGlyph, &mut TextStyle),
+        per_glyph_transform: impl FnMut(&DecodedGlyph, &mut [glam::Vec2; 4]),
+        mut per_glyph_styling: impl FnMut(&DecodedGlyph, &mut TextStyle),
     ) {
         let ctx = EncoderContext {
             atlas: &mut *context.atlas,
@@ -175,10 +175,10 @@ impl TextRenderer {
                 let mut style = st
                     .map(|st| *st.style_at(glyph.metadata))
                     .unwrap_or(fallback_style);
-                per_glyph_styling(glyph, &mut style);
+                per_glyph_styling(&glyph, &mut style);
                 let gradient_region = st
                     .and_then(|st| st.gradient_region)
-                    .unwrap_or(glyph.text_rect);
+                    .unwrap_or(glyph.text_rect_tight);
                 builder(&style, &glyph, gradient_region)
             });
         });

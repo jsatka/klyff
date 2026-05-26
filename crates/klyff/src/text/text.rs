@@ -16,9 +16,9 @@ pub struct DecodedGlyph {
     pub total_glyphs_in_text: usize,
     pub glyph_rect: Rect,
     pub text_rect: Rect,
+    pub text_rect_tight: Rect,
+    pub uvw: (Rect, u32),
 }
-
-pub type GlyphMap = Box<dyn Fn(&mut DecodedGlyph)>;
 
 /// A low-level view of a text laid out into a [`cosmic_text::Buffer`], suitable for
 /// [`crate::MeshEncoder::encode`].

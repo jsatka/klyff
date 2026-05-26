@@ -166,7 +166,7 @@ impl MeshEncoder {
         ctx: EncoderContext<'_>,
         msdf_generator: &mut klyff_msdf::MsdfGenerator,
         texts: impl IntoIterator<Item = Text<'txt>>,
-        mut per_glyph_transform: impl FnMut(DecodedGlyph, &mut [glam::Vec2; 4]),
+        mut per_glyph_transform: impl FnMut(&DecodedGlyph, &mut [glam::Vec2; 4]),
     ) {
         ctx.atlas.start_of_frame();
         self.msdf_vertex_write.clear();
@@ -182,6 +182,13 @@ impl MeshEncoder {
         for text in texts {
             let padding = text.custom_padding;
             let mut glyph_index = 0;
+            let start_index_msdf = self.decoded_glyphs_msdf.len();
+            let start_index_rasterized = self.decoded_glyphs_rasterized.len();
+            let mut text_rect_tight = Rect {
+                min: glam::Vec2::MAX,
+                max: glam::Vec2::MIN,
+            };
+
             for layout_run in text.text_buffer.layout_runs() {
                 for glyph in layout_run.glyphs {
                     let em_size = glyph.font_size * text.scale;
@@ -226,6 +233,11 @@ impl MeshEncoder {
                         + (layout_run.line_y + glyph.y + glyph.y_offset) * text.scale;
                     let glyph_x = pen_x + bounds_em.min.x * glyph.font_size * text.scale;
                     let glyph_y = pen_y - bounds_em.max.y * glyph.font_size * text.scale;
+
+                    text_rect_tight.min.x = text_rect_tight.min.x.min(glyph_x);
+                    text_rect_tight.min.y = text_rect_tight.min.y.min(glyph_y);
+                    text_rect_tight.max.x = text_rect_tight.max.x.max(glyph_x + glyph_w);
+                    text_rect_tight.max.y = text_rect_tight.max.y.max(glyph_y + glyph_h);
 
                     let (rect, uv) = if is_msdf {
                         let ppem = ctx.atlas.ppem();
@@ -281,63 +293,98 @@ impl MeshEncoder {
                         total_glyphs_in_text: 0,
                         text_rect: text.region,
                         em_size,
+                        uvw: (uv, region.layer),
+                        // Temporary value, will be assigned after iteratng through all glyphs of
+                        // text.
+                        text_rect_tight: Rect {
+                            min: glam::Vec2::ZERO,
+                            max: glam::Vec2::ZERO,
+                        },
                     };
-                    let rect = decoded_glyph.glyph_rect;
-
-                    let uvws = [
-                        glam::vec3(uv.min.x, uv.min.y, region.layer as f32),
-                        glam::vec3(uv.min.x, uv.max.y, region.layer as f32),
-                        glam::vec3(uv.max.x, uv.min.y, region.layer as f32),
-                        glam::vec3(uv.max.x, uv.max.y, region.layer as f32),
-                    ];
-                    let mut positions = [
-                        glam::vec2(rect.min.x, rect.min.y),
-                        glam::vec2(rect.min.x, rect.max.y),
-                        glam::vec2(rect.max.x, rect.min.y),
-                        glam::vec2(rect.max.x, rect.max.y),
-                    ];
-                    per_glyph_transform(decoded_glyph, &mut positions);
 
                     if is_msdf {
-                        for (uvw, screen_pos) in std::iter::zip(uvws, positions) {
-                            let vertex = VertexDataMsdf {
-                                uvw,
-                                screen_pos,
-                                em_size,
-                            };
-                            self.msdf_vertex_write.extend(bytemuck::bytes_of(&vertex));
-                        }
-                        self.msdf_index_write.extend([
-                            msdf_vertex_idx,
-                            msdf_vertex_idx + 1,
-                            msdf_vertex_idx + 2,
-                            msdf_vertex_idx + 2,
-                            msdf_vertex_idx + 1,
-                            msdf_vertex_idx + 3,
-                        ]);
-                        msdf_vertex_idx += 4;
                         self.decoded_glyphs_msdf.push(decoded_glyph);
                     } else {
-                        for (uvw, screen_pos) in std::iter::zip(uvws, positions) {
-                            let vertex = VertexDataRasterized { uvw, screen_pos };
-                            self.rasterized_vertex_write
-                                .extend(bytemuck::bytes_of(&vertex));
-                        }
-                        self.rasterized_index_write.extend([
-                            rasterized_vertex_idx,
-                            rasterized_vertex_idx + 1,
-                            rasterized_vertex_idx + 2,
-                            rasterized_vertex_idx + 2,
-                            rasterized_vertex_idx + 1,
-                            rasterized_vertex_idx + 3,
-                        ]);
-                        rasterized_vertex_idx += 4;
                         self.decoded_glyphs_rasterized.push(decoded_glyph);
                     }
 
                     glyph_index += 1;
                 }
             }
+
+            for glyph in &mut self.decoded_glyphs_msdf[start_index_msdf..].iter_mut() {
+                glyph.text_rect_tight = text_rect_tight;
+            }
+            for glyph in &mut self.decoded_glyphs_rasterized[start_index_rasterized..].iter_mut() {
+                glyph.text_rect_tight = text_rect_tight;
+            }
+        }
+
+        for glyph in self.decoded_glyphs_msdf.iter() {
+            let (uv, layer) = &glyph.uvw;
+            let rect = &glyph.glyph_rect;
+            let uvws = [
+                glam::vec3(uv.min.x, uv.min.y, *layer as f32),
+                glam::vec3(uv.min.x, uv.max.y, *layer as f32),
+                glam::vec3(uv.max.x, uv.min.y, *layer as f32),
+                glam::vec3(uv.max.x, uv.max.y, *layer as f32),
+            ];
+            let mut positions = [
+                glam::vec2(rect.min.x, rect.min.y),
+                glam::vec2(rect.min.x, rect.max.y),
+                glam::vec2(rect.max.x, rect.min.y),
+                glam::vec2(rect.max.x, rect.max.y),
+            ];
+            per_glyph_transform(glyph, &mut positions);
+            for (uvw, screen_pos) in std::iter::zip(uvws, positions) {
+                let vertex = VertexDataMsdf {
+                    uvw,
+                    screen_pos,
+                    em_size: glyph.em_size,
+                };
+                self.msdf_vertex_write.extend(bytemuck::bytes_of(&vertex));
+            }
+            self.msdf_index_write.extend([
+                msdf_vertex_idx,
+                msdf_vertex_idx + 1,
+                msdf_vertex_idx + 2,
+                msdf_vertex_idx + 2,
+                msdf_vertex_idx + 1,
+                msdf_vertex_idx + 3,
+            ]);
+            msdf_vertex_idx += 4;
+        }
+
+        for glyph in self.decoded_glyphs_rasterized.iter() {
+            let (uv, layer) = &glyph.uvw;
+            let rect = &glyph.glyph_rect;
+            let uvws = [
+                glam::vec3(uv.min.x, uv.min.y, *layer as f32),
+                glam::vec3(uv.min.x, uv.max.y, *layer as f32),
+                glam::vec3(uv.max.x, uv.min.y, *layer as f32),
+                glam::vec3(uv.max.x, uv.max.y, *layer as f32),
+            ];
+            let mut positions = [
+                glam::vec2(rect.min.x, rect.min.y),
+                glam::vec2(rect.min.x, rect.max.y),
+                glam::vec2(rect.max.x, rect.min.y),
+                glam::vec2(rect.max.x, rect.max.y),
+            ];
+            per_glyph_transform(glyph, &mut positions);
+            for (uvw, screen_pos) in std::iter::zip(uvws, positions) {
+                let vertex = VertexDataRasterized { uvw, screen_pos };
+                self.rasterized_vertex_write
+                    .extend(bytemuck::bytes_of(&vertex));
+            }
+            self.rasterized_index_write.extend([
+                rasterized_vertex_idx,
+                rasterized_vertex_idx + 1,
+                rasterized_vertex_idx + 2,
+                rasterized_vertex_idx + 2,
+                rasterized_vertex_idx + 1,
+                rasterized_vertex_idx + 3,
+            ]);
+            rasterized_vertex_idx += 4;
         }
 
         ctx.atlas

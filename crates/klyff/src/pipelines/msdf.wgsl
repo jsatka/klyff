@@ -87,7 +87,7 @@ fn msdf_coverage(dist: f32, effect: Effect, em_size: f32) -> f32 {
 
 fn effect_color(effect: Effect, gradient_pos: vec2f) -> vec4f {
     let intensity = dot(gradient_pos, effect.gradient_direction);
-    return effect.color + (effect.gradient_color - effect.color) * intensity;
+    return mix(effect.color, effect.gradient_color, intensity);
 }
 
 @fragment

@@ -240,16 +240,12 @@ fn build_text(
     let region = klyff::Rect::from_xywh(40.0, 40.0, width - 80.0, height - 80.0);
     let style = klyff::TextStyle {
         // White-to-gold vertical gradient on the fill.
-        color: klyff::GlyphColoring::Gradient {
-            primary: klyff::Color::WHITE,
-            secondary: klyff::Color::from_hex(0xFFCC33),
-            direction: glam::vec2(0.0, 1.0),
-        },
+        color: klyff::GlyphColoring::Solid(klyff::Color::WHITE),
         // Red outer stroke with a slight orange gradient.
         stroke_out: klyff::Outline {
             color: klyff::GlyphColoring::Gradient {
                 primary: klyff::Color::from_rgb(0.9, 0.1, 0.1),
-                secondary: klyff::Color::from_rgb(1.0, 0.4, 0.0),
+                secondary: klyff::Color::from_rgb(0.0, 1.0, 1.0),
                 direction: glam::vec2(0.0, 1.0),
             },
             width: 3.0,

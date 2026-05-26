@@ -195,18 +195,14 @@ impl EffectEncoder {
             };
             let rect = decoded_glyph.glyph_rect;
             let region = glyph_effect.gradient_region;
-            let rw = region.max.x - region.min.x;
-            let rh = region.max.y - region.min.y;
+            let size = region.max - region.min;
             for corner in [
                 glam::vec2(rect.min.x, rect.min.y),
                 glam::vec2(rect.min.x, rect.max.y),
                 glam::vec2(rect.max.x, rect.min.y),
                 glam::vec2(rect.max.x, rect.max.y),
             ] {
-                let gradient_pos = glam::vec2(
-                    (corner.x - region.min.x) / rw,
-                    (corner.y - region.min.y) / rh,
-                );
+                let gradient_pos = (corner - region.min) / size;
                 self.effect_index_write
                     .extend(bytemuck::bytes_of(&EffectVertex {
                         effect_index: index,
