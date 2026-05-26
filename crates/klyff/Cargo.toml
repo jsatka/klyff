@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-klyff_msdf = { path = "../klyff_msdf", features = [ "skrifa", "gpu" ]}
+klyff_msdf = { path = "../klyff_msdf", features = [ "skrifa", "wgpu" ]}
 cosmic-text.workspace = true
 fontdb.workspace = true
 glam.workspace = true

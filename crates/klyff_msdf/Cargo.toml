@@ -5,7 +5,7 @@ edition = "2024"
 
 [features]
 skrifa = ["dep:skrifa"]
-gpu = ["dep:wgpu", "dep:bytemuck"]
+wgpu = ["dep:wgpu", "dep:bytemuck"]
 
 [dependencies]
 skrifa = { workspace = true, optional = true }
@@ -25,4 +25,4 @@ wgpu = { workspace = true, features = ["dx12", "vulkan", "metal", "gles"] }
 [[bench]]
 name = "msdf_generation"
 harness = false
-required-features = ["skrifa", "gpu"]
+required-features = ["skrifa", "wgpu"]

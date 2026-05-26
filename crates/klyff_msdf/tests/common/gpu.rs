@@ -1,4 +1,4 @@
-#![cfg(feature = "gpu")]
+#![cfg(feature = "wgpu")]
 #![allow(dead_code)]
 
 use super::compare::{LumaImageBuffer, compare_image_with_threshold};

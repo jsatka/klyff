@@ -1,4 +1,4 @@
-#![cfg(feature = "gpu")]
+#![cfg(feature = "wgpu")]
 use bytemuck::{Pod, Zeroable};
 
 use crate::generator::GlyphOutline;

@@ -19,5 +19,5 @@ pub use font::SkrifaOutlineProvider;
 #[cfg(feature = "skrifa")]
 pub use skrifa;
 
-#[cfg(feature = "gpu")]
+#[cfg(feature = "wgpu")]
 pub use gpu::{AtlasRegion as GpuAtlasRegion, MsdfGpuWriter};

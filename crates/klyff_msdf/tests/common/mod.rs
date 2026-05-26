@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 pub mod compare;
-#[cfg(feature = "gpu")]
+#[cfg(feature = "wgpu")]
 pub mod gpu;
 
 use compare::{LumaImageBuffer, compare_image};

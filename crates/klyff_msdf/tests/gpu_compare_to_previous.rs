@@ -1,4 +1,4 @@
-#![cfg(all(feature = "skrifa", feature = "gpu"))]
+#![cfg(all(feature = "skrifa", feature = "wgpu"))]
 
 mod common;
 
