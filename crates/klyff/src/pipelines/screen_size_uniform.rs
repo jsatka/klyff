@@ -1,7 +1,6 @@
 /// Holds the uniform to encode current screen size, necessary for translating glyph to screen
 /// space.
 pub struct ScreenSizeUniform {
-    uniform_bind_group_layout: wgpu::BindGroupLayout,
     uniform_bind_group: wgpu::BindGroup,
     uniform_buf: wgpu::Buffer,
 }
@@ -26,7 +25,6 @@ impl ScreenSizeUniform {
         });
 
         Self {
-            uniform_bind_group_layout,
             uniform_bind_group,
             uniform_buf,
         }
@@ -46,11 +44,6 @@ impl ScreenSizeUniform {
                 count: None,
             }],
         })
-    }
-
-    /// The uniform bind group layout, useful for pipeline creation.
-    pub fn uniform_bind_group_layout(&self) -> &wgpu::BindGroupLayout {
-        &self.uniform_bind_group_layout
     }
 
     /// The bind group, bound before drawing with a pipeline.

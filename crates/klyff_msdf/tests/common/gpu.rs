@@ -4,7 +4,7 @@
 use super::compare::{LumaImageBuffer, compare_image_with_threshold};
 use super::{dist_to_color, dump_image, to_dyn_image};
 use klyff_msdf::{
-    AtlasRegionSize, GpuAtlasRegion, MsdfGenerator, MsdfGpuWriter, OutlineProvider,
+    AtlasRegionSize, GpuAtlasRegion, MsdfGenerator, MtsdfGpuWriter, OutlineProvider,
     SkrifaOutlineProvider, median,
 };
 use skrifa::MetadataProvider;
@@ -38,7 +38,7 @@ impl GpuCtx {
 
 pub fn compare_font_render_gpu(
     gpu: &GpuCtx,
-    writer: &mut MsdfGpuWriter,
+    writer: &mut MtsdfGpuWriter,
     name: &str,
     font_data: &[u8],
     character: char,
@@ -129,7 +129,7 @@ pub fn compare_font_render_gpu(
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("klyff_msdf test encoder"),
         });
-    writer.write_glyphs_mtsdf(&gpu.device, &gpu.queue, &mut encoder, &texture);
+    writer.write_glyphs(&gpu.device, &gpu.queue, &mut encoder, &texture);
     encoder.copy_texture_to_buffer(
         wgpu::TexelCopyTextureInfo {
             texture: &texture,

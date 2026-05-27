@@ -20,4 +20,11 @@ pub use font::SkrifaOutlineProvider;
 pub use skrifa;
 
 #[cfg(feature = "wgpu")]
-pub use gpu::{AtlasRegion as GpuAtlasRegion, MsdfGpuWriter};
+pub use gpu::{AtlasRegion as GpuAtlasRegion, MtsdfGpuWriter};
+
+// TODO: TOP LEVEL DOC
+// - How to use
+//   - CPU
+//   - GPU
+// - Feature flags
+// - Non-font / non-skrifa

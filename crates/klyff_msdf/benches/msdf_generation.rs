@@ -5,7 +5,7 @@
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use klyff_msdf::{
-    AtlasRegionSize, GpuAtlasRegion, MsdfGenerator, MsdfGpuWriter, ReadGlyphOutlineError,
+    AtlasRegionSize, GpuAtlasRegion, MsdfGenerator, MtsdfGpuWriter, ReadGlyphOutlineError,
     SkrifaOutlineProvider,
 };
 use skrifa::{FontRef, MetadataProvider};
@@ -97,7 +97,7 @@ fn bench_scenario(c: &mut Criterion, scenario: &Scenario) {
     if let Some(gpu) = GpuCtx::new() {
         group.bench_function("klyff_gpu", |b| {
             let mut generator = MsdfGenerator::new();
-            let mut writer = MsdfGpuWriter::new(&gpu.device);
+            let mut writer = MtsdfGpuWriter::new(&gpu.device);
             // Single-layer atlas big enough to hold the whole scenario via a
             // trivial row packer reset per iteration.
             let tex_size: u32 = 4096;
@@ -159,7 +159,7 @@ fn bench_scenario(c: &mut Criterion, scenario: &Scenario) {
                         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                             label: Some("bench encoder"),
                         });
-                writer.write_glyphs_mtsdf(&gpu.device, &gpu.queue, &mut encoder, &texture);
+                writer.write_glyphs(&gpu.device, &gpu.queue, &mut encoder, &texture);
                 let cb = encoder.finish();
                 gpu.queue.submit([cb]);
                 gpu.device

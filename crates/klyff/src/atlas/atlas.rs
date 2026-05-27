@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use klyff_msdf::MsdfGpuWriter;
+use klyff_msdf::MtsdfGpuWriter;
 
 use super::cache::Cache;
 use super::size::{AtlasSize, grow_size};
@@ -17,7 +17,7 @@ pub struct TextureAtlas {
     pub(super) allocators: Vec<etagere::BucketedAtlasAllocator>,
     pub(super) cache: Cache<GlyphCacheKey, GlyphCacheValue>,
     pub(super) empty_glyphs: HashSet<(fontdb::ID, skrifa::GlyphId)>,
-    pub(super) gpu_write: MsdfGpuWriter,
+    pub(super) gpu_write: MtsdfGpuWriter,
 
     pub(super) current_size: wgpu::Extent3d,
     pub(super) max_size: wgpu::Extent3d,
@@ -158,7 +158,7 @@ impl TextureAtlas {
             retain_glyphs_frame_duration: descriptor.retain_glyphs_frame_duration,
             bind_group,
             scale_context: swash::scale::ScaleContext::new(),
-            gpu_write: MsdfGpuWriter::new(device),
+            gpu_write: MtsdfGpuWriter::new(device),
         }
     }
 
@@ -278,7 +278,7 @@ impl TextureAtlas {
     ) {
         profiling::scope!("TextureAtlas::write_glyphs");
         self.gpu_write
-            .write_glyphs_mtsdf(device, queue, encoder, &self.texture);
+            .write_glyphs(device, queue, encoder, &self.texture);
     }
 }
 

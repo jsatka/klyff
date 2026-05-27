@@ -28,8 +28,18 @@ pub struct GlyphEffect {
     /// solid-inside portion.
     pub max_alpha_dist_range: (f32, f32),
     pub color: GlyphColoring,
+    /// Offset amount compared to the base position. Useful for effects like shadows.
     pub offset: glam::Vec2,
+    /// Screen-space rectangle used to normalise gradient positions. Vertex positions are mapped
+    /// so that vertex at the rect's top-left corner is `(0, 0)` and its bottom-right corner is
+    /// `(1, 1)`.
     pub gradient_region: Rect,
+    /// Roundness of the shape when extruded.
+    ///
+    /// Implemented as blend factor between pseudo-sdf and true sdf. At 0, the pseudo-sdf is used
+    /// which preserves corner, at 1 the true sdf is used which is has rounder color. Only
+    /// points outside of the glyph body is relevant, since inside the glyph body, the true sdf
+    /// pseudo-sdf is identical.
     pub roundness: f32,
 }
 
@@ -74,6 +84,8 @@ impl GlyphEffectGpu {
     }
 }
 
+// TODO: reconsider the naming, effect_index is kindof weird
+// TODO: the doc here sucks
 /// Encoder for glyph drawing instruction.
 ///
 /// In a pipeline where multiple layers draw the same glyph; and each draws drawing a separate
@@ -121,7 +133,8 @@ impl EffectEncoder {
         }
     }
 
-    pub(crate) fn storage_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    /// Gets the bind group layout for the effect storage buffer's bind group.
+    pub fn storage_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
         device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("klyff glyph effect storage buffer layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -137,7 +150,8 @@ impl EffectEncoder {
         })
     }
 
-    pub(crate) fn effect_index_buffer_layout() -> wgpu::VertexBufferLayout<'static> {
+    /// Gets the vertex buffer layout for effect data.
+    pub fn effect_index_buffer_layout() -> wgpu::VertexBufferLayout<'static> {
         const MSDF_EFFECT_ATTRIBUTES: [wgpu::VertexAttribute; 2] = [
             // effect_index
             wgpu::VertexAttribute {
@@ -164,6 +178,11 @@ impl EffectEncoder {
         &self.bind_group
     }
 
+    /// Gets the buffer containing each vertex's effect data.
+    ///
+    /// This buffer contains the index into storage buffer [`Self::storage_bind_group`] and
+    /// gradient position for each vertex. You can bind this as a vertex buffer on a different slot
+    /// to [`MeshEncoder`]'s vertex buffer to access the full data for each vertex.
     pub fn effect_index_buffer(&self) -> &wgpu::Buffer {
         &self.effect_index_buffer
     }
@@ -189,10 +208,9 @@ impl EffectEncoder {
                     None => {
                         let i = self.index_lookup.len() as u32;
                         self.index_lookup.push(glyph_effect);
-                        self.content_write
-                            .extend(bytemuck::bytes_of(&GlyphEffectGpu::from_effect(
-                                &glyph_effect,
-                            )));
+                        self.content_write.extend(bytemuck::bytes_of(
+                            &GlyphEffectGpu::from_effect(&glyph_effect),
+                        ));
                         i
                     }
                 }

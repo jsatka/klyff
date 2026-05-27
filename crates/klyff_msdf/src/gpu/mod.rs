@@ -5,6 +5,7 @@ use crate::generator::GlyphOutline;
 use crate::math_segment::Segment;
 use crate::segment_soa::SegmentSoa;
 
+//TODO: would this work with different textureformat (non-multi-layer?)
 /// Axis-aligned region of an atlas texture to render a glyph into.
 ///
 /// Coordinates are in pixels, on a specific texture array layer.
@@ -47,7 +48,8 @@ struct LayerBatch {
     indices: Vec<u32>,
 }
 
-pub struct MsdfGpuWriter {
+// Helper for generating MTSDF directly into a texture atlas on the GUP.
+pub struct MtsdfGpuWriter {
     pipeline: wgpu::RenderPipeline,
     bgl: wgpu::BindGroupLayout,
 
@@ -63,7 +65,7 @@ pub struct MsdfGpuWriter {
     bind_group: Option<wgpu::BindGroup>,
 }
 
-impl MsdfGpuWriter {
+impl MtsdfGpuWriter {
     pub fn new(device: &wgpu::Device) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("klyff_msdf gpu shader"),
@@ -149,7 +151,7 @@ impl MsdfGpuWriter {
         }
     }
 
-    /// Queue a glyph to be rasterized into `region` on the next `write_glyphs`.
+    /// Queue a glyph to be rasterized into `region` on the next call to [`Self::write_glyphs`].
     pub fn add_glyph(&mut self, outline: GlyphOutline<'_>, region: AtlasRegion) {
         profiling::scope!("GpuMsdfWriter::add_glyph");
         let segs = outline.segments();
@@ -214,7 +216,7 @@ impl MsdfGpuWriter {
     }
 
     /// Upload all queued glyphs and run a render pass per touched atlas layer.
-    pub fn write_glyphs_mtsdf(
+    pub fn write_glyphs(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -382,7 +384,7 @@ mod tests {
             .expect("request_device");
 
         device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let _writer = MsdfGpuWriter::new(&device);
+        let _writer = MtsdfGpuWriter::new(&device);
         let err = pollster::block_on(device.pop_error_scope());
         assert!(
             err.is_none(),

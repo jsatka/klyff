@@ -20,7 +20,8 @@ pub struct StyledText {
     pub scale: f32,
     pub custom_padding: Option<(usize, usize)>,
     /// Screen-space rectangle used to normalise gradient positions. Vertex positions are mapped
-    /// so that the rect's top-left corner is `(0, 0)` and its bottom-right corner is `(1, 1)`.
+    /// so that vertexat the the rect's top-left corner is `(0, 0)` and its bottom-right corner is
+    /// `(1, 1)`.
     ///
     /// When `None`, [`StyledText::region`] is used instead. Set this explicitly when multiple
     /// `StyledText` objects should share a single gradient that spans all of them.

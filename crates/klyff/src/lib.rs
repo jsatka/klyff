@@ -20,3 +20,22 @@ pub use text::{
     Color, DecodedGlyph, Glow, GlyphColoring, GlyphStyleMap, Outline, Rect, Shadow, StyledText,
     StyledTextBuilder, Text, TextStyle,
 };
+
+// TODO: Top level doc
+// - High level API
+//   - Creation
+//   - Features
+//   - Note on rasterized text
+//   - Styled text
+//     - Each features
+//     - Low level features
+//   - Custom pipeline
+//     - Why
+//     - Limit, guarantees
+//     - How
+// - Low level API
+//   - Implementation: Layered drawing, GPU vertex layout
+//   - Mesh encoder
+//   - Effect encoder
+//     - Why: assign additional styling data for each glyph, decompose into layers
+//     - For more customization: roll your own additional vertex buffer similar to this approach

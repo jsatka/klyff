@@ -3,7 +3,7 @@
 mod common;
 
 use common::gpu::{GpuCtx, compare_font_render_gpu};
-use klyff_msdf::MsdfGpuWriter;
+use klyff_msdf::MtsdfGpuWriter;
 
 fn err_output_path(name: &str) -> std::path::PathBuf {
     [std::env!("CARGO_TARGET_TMPDIR"), name]
@@ -24,13 +24,13 @@ fn ref_image_path(name: &str, char_code: u32) -> std::path::PathBuf {
 
 struct Harness {
     gpu: GpuCtx,
-    writer: MsdfGpuWriter,
+    writer: MtsdfGpuWriter,
 }
 
 impl Harness {
     fn new() -> Option<Self> {
         let gpu = GpuCtx::new()?;
-        let writer = MsdfGpuWriter::new(&gpu.device);
+        let writer = MtsdfGpuWriter::new(&gpu.device);
         Some(Self { gpu, writer })
     }
 }

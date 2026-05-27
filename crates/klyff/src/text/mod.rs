@@ -33,6 +33,7 @@ impl Rect {
     }
 }
 
+// TODO: More convenience methods, trait impls
 /// RGBA color.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Color(pub glam::Vec4);
