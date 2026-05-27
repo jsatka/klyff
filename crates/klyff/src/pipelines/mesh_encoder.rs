@@ -20,11 +20,14 @@ pub(crate) struct VertexDataMsdf {
 
 /// Encodes [`Text`] into mesh geometry.
 ///
-/// This struct emits data into vertex / index buffers, plus a list of [`DecodedGlyph`]s
-/// that [`EffectEncoder`] can iterate over in a second pass.
+/// This helper emits the text's geomery into vertex / index buffers.
+/// It also saves the glyphs it decoded which can be read by another pass to assign additional
+/// attributes for each vertex. Typically you want to create a second vertex buffer, parallel to
+/// this struct's pure-geomery vertex buffer, and assign both of them in two slots a draw call.
 ///
-/// A single [`MeshEncoder`] can be reused across every MSDF sub-pass in a frame, which allows
-/// rendering multiple draw calls with context switch.
+/// If you use the default provided shader, then [`super::MaterialEncoder`] implements this
+/// pattern. A single [`MeshEncoder`] and its pure-geomery vertex / index buffer can be reused
+/// across many [`super::MaterialEncoder`], reducing context switch overhead.
 pub struct MeshEncoder {
     // MSDF mesh
     msdf_vertex_write: Vec<u8>,
@@ -173,7 +176,7 @@ impl MeshEncoder {
         &self.rasterized_index_buf
     }
 
-    /// Encode geometry for the supplied texts into GPU buffers.
+    /// Encode geometry for the supplied texts.
     pub fn encode<'txt>(
         &mut self,
         ctx: EncoderContext<'_>,

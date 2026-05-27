@@ -1,7 +1,7 @@
 use super::Rect;
 
 /// A glyph that has been processed during [`crate::MeshEncoder::encode`] and is available for
-/// [`crate::EffectEncoder`]s to iterate over in a second pass.
+/// [`crate::MaterialEncoder`]s to iterate over in a second pass.
 #[derive(Clone, Copy)]
 #[non_exhaustive]
 pub struct DecodedGlyph {

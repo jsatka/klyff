@@ -1,13 +1,13 @@
 use crate::{
-    DecodedGlyph, EffectEncoder, EncoderContext, Features, GlyphEffect, MeshEncoder,
+    DecodedGlyph, EncoderContext, Features, GlyphMaterial, MaterialEncoder, MeshEncoder,
     MsdfTextPipeline, RasterizedTextPipeline, Rect, ScreenSizeUniform, StyledText, TextStyle,
     TextureAtlas,
 };
 
-/// A single MSDF sub-pass — the effect encoder that feeds the shared pipeline.
+/// A single MSDF sub-pass — the material encoder that feeds the shared pipeline.
 struct MsdfPass {
-    encoder: EffectEncoder,
-    effect_builder: fn(&TextStyle, &DecodedGlyph, Rect) -> GlyphEffect,
+    encoder: MaterialEncoder,
+    material_builder: fn(&TextStyle, &DecodedGlyph, Rect) -> GlyphMaterial,
 }
 
 /// Passes for rendering MSDF path, either single pass or layered multi pass.
@@ -29,7 +29,7 @@ enum MsdfPasses {
 /// shadow.
 ///
 /// For more control, or if you want to draw with custom shader, consider using the lower-level API
-/// ([`MeshEncoder`], [`EffectEncoder`], [`MsdfTextPipeline`], [`RasterizedTextPipeline`]).
+/// ([`MeshEncoder`], [`MaterialEncoder`], [`MsdfTextPipeline`], [`RasterizedTextPipeline`]).
 pub struct TextRenderer {
     #[allow(dead_code)]
     enabled_features: Features,
@@ -59,8 +59,8 @@ impl TextRenderer {
             msdf_generator: klyff_msdf::MsdfGenerator::new(),
             mesh_encoder,
             msdf_passes: Box::new(MsdfPasses::Single(MsdfPass {
-                encoder: EffectEncoder::new(device),
-                effect_builder: effect_fill,
+                encoder: MaterialEncoder::new(device),
+                material_builder: material_fill,
             })),
             msdf_pipeline,
             rasterized_pipeline,
@@ -84,30 +84,31 @@ impl TextRenderer {
         let rasterized_pipeline = RasterizedTextPipeline::new(device, surface_format);
         let msdf_pipeline = MsdfTextPipeline::new(device, surface_format);
 
-        let make_pass = |builder: fn(&TextStyle, &DecodedGlyph, Rect) -> GlyphEffect| -> MsdfPass {
-            MsdfPass {
-                encoder: EffectEncoder::new(device),
-                effect_builder: builder,
-            }
-        };
+        let make_pass =
+            |builder: fn(&TextStyle, &DecodedGlyph, Rect) -> GlyphMaterial| -> MsdfPass {
+                MsdfPass {
+                    encoder: MaterialEncoder::new(device),
+                    material_builder: builder,
+                }
+            };
 
         let multi = MsdfPasses::Multi {
-            fill: make_pass(effect_fill),
+            fill: make_pass(material_fill),
             stroke_in: features
                 .contains(Features::STROKE_IN)
-                .then(|| make_pass(effect_stroke_in)),
+                .then(|| make_pass(material_stroke_in)),
             glow_in: features
                 .contains(Features::GLOW_IN)
-                .then(|| make_pass(effect_glow_in)),
+                .then(|| make_pass(material_glow_in)),
             stroke_out: features
                 .contains(Features::STROKE_OUT)
-                .then(|| make_pass(effect_stroke_out)),
+                .then(|| make_pass(material_stroke_out)),
             glow_out: features
                 .contains(Features::GLOW_OUT)
-                .then(|| make_pass(effect_glow_out)),
+                .then(|| make_pass(material_glow_out)),
             shadow: features
                 .contains(Features::SHADOW)
-                .then(|| make_pass(effect_shadow)),
+                .then(|| make_pass(material_shadow)),
         };
 
         Self {
@@ -171,7 +172,7 @@ impl TextRenderer {
                 cmd_encoder: context.cmd_encoder,
                 font_system: context.font_system,
             };
-            let builder = pass.effect_builder;
+            let builder = pass.material_builder;
             pass.encoder.encode(ctx, mesh_encoder, |glyph| {
                 let st = styled_texts.get(glyph.text_id as usize);
                 let mut style = st
@@ -270,9 +271,9 @@ impl TextRenderer {
 const AA: f32 = 1.0;
 
 // Fill pass: glyph body with AA edge.
-fn effect_fill(style: &TextStyle, glyph: &DecodedGlyph, gradient_region: Rect) -> GlyphEffect {
+fn material_fill(style: &TextStyle, glyph: &DecodedGlyph, gradient_region: Rect) -> GlyphMaterial {
     let em = glyph.em_size.max(1.0);
-    GlyphEffect {
+    GlyphMaterial {
         render_dist_range: (-AA, em),
         max_alpha_dist_range: (0.0, em),
         color: style.color,
@@ -290,13 +291,13 @@ fn aa_max_alpha_range(from: f32, to: f32) -> (f32, f32) {
     }
 }
 
-fn effect_stroke_in(
+fn material_stroke_in(
     style: &TextStyle,
     _glyph: &DecodedGlyph,
     gradient_region: Rect,
-) -> GlyphEffect {
+) -> GlyphMaterial {
     let w = style.stroke_in.width;
-    GlyphEffect {
+    GlyphMaterial {
         render_dist_range: (-AA, w - AA),
         max_alpha_dist_range: aa_max_alpha_range(-AA, w - AA),
         color: style.stroke_in.color,
@@ -306,13 +307,13 @@ fn effect_stroke_in(
     }
 }
 
-fn effect_stroke_out(
+fn material_stroke_out(
     style: &TextStyle,
     _glyph: &DecodedGlyph,
     gradient_region: Rect,
-) -> GlyphEffect {
+) -> GlyphMaterial {
     let w = style.stroke_out.width;
-    GlyphEffect {
+    GlyphMaterial {
         render_dist_range: (-w, 0.0),
         max_alpha_dist_range: aa_max_alpha_range(-w, 0.0),
         color: style.stroke_out.color,
@@ -322,13 +323,17 @@ fn effect_stroke_out(
     }
 }
 
-fn effect_glow_in(style: &TextStyle, _glyph: &DecodedGlyph, gradient_region: Rect) -> GlyphEffect {
+fn material_glow_in(
+    style: &TextStyle,
+    _glyph: &DecodedGlyph,
+    gradient_region: Rect,
+) -> GlyphMaterial {
     let s = style.glow_in.width;
     let p = style.glow_in.spread;
     // Start the glow at the inner stroke's inner edge (shift inward by stroke_in.width)
     // so the glow doesn't render underneath the inner stroke.
     let shift = style.stroke_in.width;
-    GlyphEffect {
+    GlyphMaterial {
         render_dist_range: (-AA + shift - AA, s + shift - AA),
         max_alpha_dist_range: (shift, (s * p).min((s - AA).max(0.0)) + shift),
         color: style.glow_in.color,
@@ -338,13 +343,17 @@ fn effect_glow_in(style: &TextStyle, _glyph: &DecodedGlyph, gradient_region: Rec
     }
 }
 
-fn effect_glow_out(style: &TextStyle, _glyph: &DecodedGlyph, gradient_region: Rect) -> GlyphEffect {
+fn material_glow_out(
+    style: &TextStyle,
+    _glyph: &DecodedGlyph,
+    gradient_region: Rect,
+) -> GlyphMaterial {
     let s = style.glow_out.width;
     let p = style.glow_out.spread;
     // Start the glow at the outer stroke's outer edge (shift outward by stroke_out.width)
     // so the glow doesn't render underneath the outer stroke.
     let shift = -style.stroke_out.width;
-    GlyphEffect {
+    GlyphMaterial {
         render_dist_range: (-s + shift + AA, shift + AA),
         max_alpha_dist_range: ((-s * p).max((-s + AA).min(0.0)) + shift, shift),
         color: style.glow_out.color,
@@ -354,13 +363,17 @@ fn effect_glow_out(style: &TextStyle, _glyph: &DecodedGlyph, gradient_region: Re
     }
 }
 
-fn effect_shadow(style: &TextStyle, glyph: &DecodedGlyph, gradient_region: Rect) -> GlyphEffect {
+fn material_shadow(
+    style: &TextStyle,
+    glyph: &DecodedGlyph,
+    gradient_region: Rect,
+) -> GlyphMaterial {
     let s = style.shadow.additional_width;
     let p = style.shadow.spread;
     // Extend max-alpha all the way through the glyph interior so the shadow is a
     // solid silhouette, not a hollow ring around the offset glyph edge.
     let em = glyph.em_size.max(1.0);
-    GlyphEffect {
+    GlyphMaterial {
         render_dist_range: (-s, em),
         max_alpha_dist_range: ((-s * p).max((-s + AA).min(0.0)), em),
         color: style.shadow.color,

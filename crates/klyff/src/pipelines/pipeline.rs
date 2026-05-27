@@ -1,7 +1,7 @@
 use super::screen_size_uniform::ScreenSizeUniform;
-use crate::{MeshEncoder, TextureAtlas, pipelines::EffectEncoder};
+use crate::{MeshEncoder, TextureAtlas, pipelines::MaterialEncoder};
 
-/// Renders MSDF glyphs encoded by [`MeshEncoder`] + [`EffectEncoder`].
+/// Renders MSDF glyphs encoded by [`MeshEncoder`] + [`MaterialEncoder`].
 pub struct MsdfTextPipeline {
     pipeline: wgpu::RenderPipeline,
 }
@@ -29,7 +29,7 @@ impl MsdfTextPipeline {
         let shader = device.create_shader_module(wgpu::include_wgsl!("msdf.wgsl"));
         let atlas_bgl = TextureAtlas::bind_group_layout(device);
         let uniform_bgl = ScreenSizeUniform::bind_group_layout(device);
-        let storage_bgl = EffectEncoder::storage_bind_group_layout(device);
+        let storage_bgl = MaterialEncoder::storage_bind_group_layout(device);
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("klyff text pipeline layout"),
@@ -45,7 +45,7 @@ impl MsdfTextPipeline {
                 entry_point: Some("vs_main"),
                 buffers: &[
                     MeshEncoder::msdf_vertex_buffer_layout(),
-                    EffectEncoder::effect_index_buffer_layout(),
+                    MaterialEncoder::material_vertex_buffer_layout(),
                 ],
                 compilation_options: Default::default(),
             },
@@ -81,14 +81,14 @@ impl MsdfTextPipeline {
         }
     }
 
-    /// Records the draw calls to render the glyphs encoded in `mesh` + `effect` into `pass`.
+    /// Records the draw calls to render the glyphs encoded in `mesh` + `material` into `pass`.
     pub fn render<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
         atlas: &'a TextureAtlas,
         uniform: &'a ScreenSizeUniform,
         mesh: &'a MeshEncoder,
-        effect: &'a EffectEncoder,
+        material: &'a MaterialEncoder,
     ) {
         if mesh.msdf_index_count() == 0 {
             return;
@@ -96,9 +96,9 @@ impl MsdfTextPipeline {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, atlas.bind_group(), &[]);
         pass.set_bind_group(1, uniform.uniform_bind_group(), &[]);
-        pass.set_bind_group(2, effect.storage_bind_group(), &[]);
+        pass.set_bind_group(2, material.storage_bind_group(), &[]);
         pass.set_vertex_buffer(0, mesh.msdf_vertex_buffer().slice(..));
-        pass.set_vertex_buffer(1, effect.effect_index_buffer().slice(..));
+        pass.set_vertex_buffer(1, material.material_vertex_buffer().slice(..));
         pass.set_index_buffer(
             mesh.msdf_index_buffer().slice(..),
             wgpu::IndexFormat::Uint16,

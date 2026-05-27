@@ -3,20 +3,20 @@ struct VertexInput {
     @location(0) uvw: vec3f,
     @location(1) screen_pos: vec2f,
     @location(2) em_size: f32,
-    // Effect-encoder buffer (slot 1)
-    @location(3) effect_index: u32,
-    @location(4) gradient_pos: vec2f,
+    // Material-encoder buffer (slot 1)
+    @location(3) material_index: u32,
+    @location(4) gradient_uv: vec2f,
 }
 
 struct VertexOutput {
     @builtin(position) @invariant clip_position: vec4f,
     @location(0) uvw: vec3f,
     @location(1) @interpolate(flat) em_size: f32,
-    @location(2) @interpolate(flat) effect_index: u32,
-    @location(3) gradient_pos: vec2f,
+    @location(2) @interpolate(flat) material_index: u32,
+    @location(3) gradient_uv: vec2f,
 }
 
-struct Effect {
+struct Material {
     color: vec4f,
     gradient_color: vec4f,
     gradient_direction: vec2f,
@@ -33,22 +33,22 @@ struct Uniforms {
 @group(0) @binding(0) var atlas: texture_2d_array<f32>;
 @group(0) @binding(1) var atlas_sampler: sampler;
 @group(1) @binding(0) var<uniform> uniforms: Uniforms;
-@group(2) @binding(0) var<storage, read> effects: array<Effect>;
+@group(2) @binding(0) var<storage, read> materials: array<Material>;
 
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
-    let effect = effects[in.effect_index];
-    let pos = in.screen_pos + effect.offset;
+    let material = materials[in.material_index];
+    let pos = in.screen_pos + material.offset;
     let ndc = (pos / uniforms.screen_size) * 2.0 - 1.0;
     out.clip_position = vec4f(ndc.x, -ndc.y, 0.0, 1.0);
     out.uvw = in.uvw;
     out.em_size = in.em_size;
-    out.effect_index = in.effect_index;
-    out.gradient_pos = in.gradient_pos;
+    out.material_index = in.material_index;
+    out.gradient_uv = in.gradient_uv;
     return out;
 }
- 
+
 fn median(r: f32, g: f32, b: f32) -> f32 {
     return max(min(r, g), min(max(r, g), b));
 }
@@ -65,17 +65,17 @@ fn color_to_dist(color: f32, em_size: f32) -> f32 {
 // Alpha for a fragment at signed screen-space distance `dist`.
 //
 //   render_dist_range [rlo, rhi]:
-//     The effect is non-zero only within this range.
+//     The material is non-zero only within this range.
 //
 //   max_alpha_dist_range [mlo, mhi]:
 //     Within [mlo, mhi] the alpha reaches its maximum value (1.0).
 //     Between rlo→mlo and mhi→rhi the alpha fades linearly to zero.
 //
-fn msdf_coverage(dist: f32, effect: Effect, em_size: f32) -> f32 {
-    let rlo = effect.render_dist_range.x;
-    let rhi = effect.render_dist_range.y;
-    let mlo = effect.max_alpha_dist_range.x;
-    let mhi = effect.max_alpha_dist_range.y;
+fn msdf_coverage(dist: f32, material: Material, em_size: f32) -> f32 {
+    let rlo = material.render_dist_range.x;
+    let rhi = material.render_dist_range.y;
+    let mlo = material.max_alpha_dist_range.x;
+    let mhi = material.max_alpha_dist_range.y;
 
     // Each edge: linear ramp between the render boundary and the max-alpha boundary.
     // When rlo==mlo or mhi==rhi there is no ramp; 1e-6 avoids division by zero while
@@ -85,20 +85,20 @@ fn msdf_coverage(dist: f32, effect: Effect, em_size: f32) -> f32 {
     return min(lower, upper);
 }
 
-fn effect_color(effect: Effect, gradient_pos: vec2f) -> vec4f {
-    let intensity = dot(gradient_pos, effect.gradient_direction);
-    return mix(effect.color, effect.gradient_color, intensity);
+fn material_color(material: Material, gradient_uv: vec2f) -> vec4f {
+    let intensity = dot(gradient_uv, material.gradient_direction);
+    return mix(material.color, material.gradient_color, intensity);
 }
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4f {
-    let effect = effects[in.effect_index];
+    let material = materials[in.material_index];
 
     let s = sample_atlas(in.uvw);
-    let msdf = mix(median(s.r, s.g, s.b), s.a, effect.roundness);
+    let msdf = mix(median(s.r, s.g, s.b), s.a, material.roundness);
     let dist = color_to_dist(msdf, in.em_size);
-    let alpha = msdf_coverage(dist, effect, in.em_size);
-    var col = effect_color(effect, in.gradient_pos);
+    let alpha = msdf_coverage(dist, material, in.em_size);
+    var col = material_color(material, in.gradient_uv);
     col.a = col.a * alpha;
     return col;
 }

@@ -1,9 +1,9 @@
-mod effect_encoder;
+mod material_encoder;
 mod mesh_encoder;
 mod pipeline;
 mod screen_size_uniform;
 
-pub use effect_encoder::{EffectEncoder, GlyphEffect};
+pub use material_encoder::{GlyphMaterial, MaterialEncoder};
 pub use mesh_encoder::MeshEncoder;
 pub use pipeline::{MsdfTextPipeline, RasterizedTextPipeline};
 pub use screen_size_uniform::ScreenSizeUniform;
