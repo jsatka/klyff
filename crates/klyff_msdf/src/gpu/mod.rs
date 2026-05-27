@@ -5,10 +5,10 @@ use crate::generator::GlyphOutline;
 use crate::math_segment::Segment;
 use crate::segment_soa::SegmentSoa;
 
-//TODO: would this work with different textureformat (non-multi-layer?)
 /// Axis-aligned region of an atlas texture to render a glyph into.
 ///
-/// Coordinates are in pixels, on a specific texture array layer.
+/// Coordinates are in pixels, on a specific texture array layer. For a plain
+/// 2D (non-array) texture, `layer` must be 0.
 #[derive(Debug, Clone, Copy)]
 pub struct AtlasRegion {
     pub layer: u32,
@@ -48,7 +48,13 @@ struct LayerBatch {
     indices: Vec<u32>,
 }
 
-// Helper for generating MTSDF directly into a texture atlas on the GUP.
+/// Helper for generating MTSDF directly into a texture atlas on the GPU.
+///
+/// Create this once and stores across the app lifetime.
+///
+/// The shader always emits full MTSDF, however you can still write MSDF if the target
+/// texture only has RGB channel. Typically RGBA texture is more common however, and as such
+/// there is no reason not to store the full MTSDF.
 pub struct MtsdfGpuWriter {
     pipeline: wgpu::RenderPipeline,
     bgl: wgpu::BindGroupLayout,
@@ -203,10 +209,10 @@ impl MtsdfGpuWriter {
         }
         let batch = &mut self.layers[layer];
         let v0 = batch.vertices.len() as u32;
-        batch.vertices.push(mk(pxmin, pymin, 0.0, 0.0)); // top-left
-        batch.vertices.push(mk(pxmax, pymin, total_w, 0.0)); // top-right
-        batch.vertices.push(mk(pxmin, pymax, 0.0, total_h)); // bottom-left
-        batch.vertices.push(mk(pxmax, pymax, total_w, total_h)); // bottom-right
+        batch.vertices.push(mk(pxmin, pymin, 0.0, 0.0));
+        batch.vertices.push(mk(pxmax, pymin, total_w, 0.0));
+        batch.vertices.push(mk(pxmin, pymax, 0.0, total_h));
+        batch.vertices.push(mk(pxmax, pymax, total_w, total_h));
         batch.indices.push(v0);
         batch.indices.push(v0 + 2);
         batch.indices.push(v0 + 1);
@@ -216,6 +222,10 @@ impl MtsdfGpuWriter {
     }
 
     /// Upload all queued glyphs and run a render pass per touched atlas layer.
+    ///
+    /// `texture` may be either a `D2` or `D2Array` texture, as long as every
+    /// queued [`AtlasRegion::layer`] is less than `texture.depth_or_array_layers()`.
+    /// For a plain 2D texture this means all regions must have `layer == 0`.
     pub fn write_glyphs(
         &mut self,
         device: &wgpu::Device,
@@ -223,10 +233,17 @@ impl MtsdfGpuWriter {
         encoder: &mut wgpu::CommandEncoder,
         texture: &wgpu::Texture,
     ) {
-        profiling::scope!("GpuMsdfWriter::write_glyphs_mtsdf");
+        profiling::scope!("GpuMsdfWriter::write_glyphs");
         if self.layers.iter().all(|l| l.indices.is_empty()) {
             return;
         }
+
+        debug_assert!(
+            self.layers.len() as u32 <= texture.depth_or_array_layers(),
+            "AtlasRegion.layer ({}) exceeds texture layer count ({})",
+            self.layers.len() - 1,
+            texture.depth_or_array_layers(),
+        );
 
         // Convert atlas-pixel `clip_pos` to NDC now that the atlas size is known.
         let tw = texture.width() as f32;

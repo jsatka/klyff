@@ -173,4 +173,3 @@ impl skrifa::outline::OutlinePen for SegmentCollector<'_> {
         self.close()
     }
 }
-

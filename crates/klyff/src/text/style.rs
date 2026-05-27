@@ -1,6 +1,6 @@
 use crate::Color;
 
-/// Styling of a text instance.
+/// Styling of texts.
 ///
 /// Note that styles that are not enabled in [`crate::Features`] are ignored.
 #[derive(Clone, Copy, PartialEq)]
@@ -18,6 +18,7 @@ pub struct TextStyle {
     /// The text's shadow. Does not consider additional thickness from outer stroke or outer glow.
     pub shadow: Shadow,
 }
+
 impl Default for TextStyle {
     fn default() -> Self {
         Self {
@@ -52,9 +53,12 @@ pub struct Outline {
     pub color: GlyphColoring,
     /// The width of the outline, in pixels.
     pub width: f32,
-    /// Corner's roundness of the outline, from 0.0 to 1.0.
+    /// Roundness of the shape when extruded.
     ///
-    /// Implemented as blending factor between the pseudo SDF and true SDF.
+    /// Implemented as blend factor between pseudo-sdf and true sdf. At 0, the pseudo-sdf is used
+    /// which preserves corner, at 1 the true sdf is used which is has rounder color. Only
+    /// points outside of the glyph body is relevant, since inside the glyph body, the true sdf
+    /// pseudo-sdf is identical.
     pub roundness: f32,
 }
 
@@ -69,9 +73,12 @@ pub struct Glow {
     /// This divides the glow into two, at the width*spread point, the inner region is drawn with
     /// full alpha, and the outer region is drawn with alpha fading to 0.
     pub spread: f32,
-    /// Corner's roundness of the outline, from 0.0 to 1.0.
+    /// Roundness of the shape when extruded.
     ///
-    /// Implemented as blending factor between the pseudo SDF and true SDF.
+    /// Implemented as blend factor between pseudo-sdf and true sdf. At 0, the pseudo-sdf is used
+    /// which preserves corner, at 1 the true sdf is used which is has rounder color. Only
+    /// points outside of the glyph body is relevant, since inside the glyph body, the true sdf
+    /// pseudo-sdf is identical.
     pub roundness: f32,
 }
 
@@ -88,8 +95,11 @@ pub struct Shadow {
     /// This divides the glow into two, at the width*spread point, the inner region is drawn with
     /// full alpha, and the outer region is drawn with alpha fading to 0.
     pub spread: f32,
-    /// Corner's roundness of the outline, from 0.0 to 1.0.
+    /// Roundness of the shape when extruded.
     ///
-    /// Implemented as blending factor between the pseudo SDF and true SDF.
+    /// Implemented as blend factor between pseudo-sdf and true sdf. At 0, the pseudo-sdf is used
+    /// which preserves corner, at 1 the true sdf is used which is has rounder color. Only
+    /// points outside of the glyph body is relevant, since inside the glyph body, the true sdf
+    /// pseudo-sdf is identical.
     pub roundness: f32,
 }

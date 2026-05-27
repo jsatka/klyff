@@ -71,7 +71,7 @@ impl TextRenderer {
     /// Creates a renderer that draws styled text.
     ///
     /// Glyph styling only works for glyphs with single-color outlined glyphs. Bitmap glyphs,
-    /// Colored glyphs are rasterized and can not be drawn with styling.
+    /// colored glyphs and such are rasterized and can not be drawn with styling.
     ///
     /// Each component of the styled text is drawn in one separate draw call, back to front
     /// (shadow -> outer glow -> outer stroke -> body -> inner stroke -> inner glow).
@@ -132,6 +132,7 @@ impl TextRenderer {
         self.prepare_with_glyph_transform(ctx, surface_size, styled_texts, |_, _| {}, |_, _| {});
     }
 
+    /// Same as [`Self::prepare`] but allows modifying on a per-glyph granurality.
     pub fn prepare_with_glyph_transform(
         &mut self,
         context: EncoderContext<'_>,
@@ -187,7 +188,7 @@ impl TextRenderer {
         });
     }
 
-    /// Record draw calls for the prepared frame into `pass`.
+    /// Submit draw calls for the prepared frame into a [`wgpu::RenderPass<'a>].
     pub fn render<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, atlas: &'a TextureAtlas) {
         profiling::scope!("TextRenderer::render");
         self.rasterized_pipeline

@@ -1,10 +1,4 @@
-// MSDF/MTSDF generation shader.
-//
-// One quad per glyph is drawn into its atlas region. The vertex shader passes
-// the per-pixel glyph-bound position as a varying so the fragment shader can
-// run the per-pixel MTSDF compute. msdfgl-style collision correction is folded
-// in: any RGB channel whose sign disagrees with the true-distance sign (alpha)
-// is flipped around 0.5.
+// MSDF/MTSDF generation shader. One quad per glyph is drawn into its atlas region.
 
 struct SegmentGpu {
     p_from: vec2<f32>,

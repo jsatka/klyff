@@ -15,6 +15,9 @@ use crate::TextureAtlas;
 pub use crate::DecodedGlyph;
 
 /// Resources borrowed during encoding.
+///
+/// This struct groups related dependencies that are commonly consumed by different functions and
+/// methods.
 pub struct EncoderContext<'a> {
     pub atlas: &'a mut TextureAtlas,
     pub device: &'a wgpu::Device,

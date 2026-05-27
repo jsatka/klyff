@@ -7,7 +7,6 @@ pub struct MsdfTextPipeline {
 }
 
 impl MsdfTextPipeline {
-    /// Builds a pipeline with built-in shader.
     pub fn new(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -> Self {
         Self::new_and_modify(device, surface_format, |_| {})
     }
@@ -19,8 +18,11 @@ impl MsdfTextPipeline {
     /// you must be careful when modifying fields related to shader entry point or pipeline layout
     /// as it may lead to a runtime panic.
     ///
-    /// If you want to use a custom shader, then maintaining your own [`wgpu::RenderPipeline`] will
-    /// be easier and more flexible.
+    /// It is not recommended that you change the shader module. If you want to use a custom shader,
+    /// then maintaining your own [`wgpu::RenderPipeline`] will be easier and more flexible, since
+    /// otherwise you will have to make sure the shader has correct pipeline layout. `klyff` makes
+    /// NO guarantee about backward compatibility about custom shader's compatibility when passed
+    /// in through this method.
     pub fn new_and_modify(
         device: &wgpu::Device,
         surface_format: wgpu::TextureFormat,
@@ -122,8 +124,11 @@ impl RasterizedTextPipeline {
     /// you must be careful when modifying fields related to shader entry point or pipeline layout
     /// as it may lead to a runtime panic.
     ///
-    /// If you want to use a custom shader, then maintaining your own [`wgpu::RenderPipeline`] will
-    /// be easier and more flexible.
+    /// It is not recommended that you change the shader module. If you want to use a custom shader,
+    /// then maintaining your own [`wgpu::RenderPipeline`] will be easier and more flexible, since
+    /// otherwise you will have to make sure the shader has correct pipeline layout. `klyff` makes
+    /// NO guarantee about backward compatibility about custom shader's compatibility when passed
+    /// in through this method.
     pub fn new_and_modify(
         device: &wgpu::Device,
         surface_format: wgpu::TextureFormat,
