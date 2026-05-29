@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
+default = ["skrifa"]
 skrifa = ["dep:skrifa"]
 wgpu = ["dep:wgpu", "dep:bytemuck"]
 

@@ -7,6 +7,10 @@ use crate::{
     segment_soa::SegmentSoa,
 };
 
+/// MSDF/MTSDF generator.
+///
+/// This stores all allocated collections necessary for glyph generation. It can be used to reads glyphs
+/// and produce a [`GlyphOutline`], from which you can generate distance fields.
 #[derive(Default)]
 pub struct MsdfGenerator {
     cached_segment_vec: Vec<Segment>,
@@ -52,7 +56,7 @@ impl MsdfGenerator {
     /// Reads outline data of a single glyph.
     ///
     /// # Example
-    /// ```rust,no_run
+    /// ```rust
     /// # #[cfg(feature = "skrifa")]
     /// # {
     /// use klyff_msdf::{MsdfGenerator, AtlasRegionSize};
@@ -119,6 +123,10 @@ impl MsdfGenerator {
     }
 }
 
+/// Parsed outline of a glyph.
+///
+/// The lifetime is bound to the [`MsdfGenerator`] that produced this instance: you can not use the
+/// generator again until this instance is dropped.
 pub struct GlyphOutline<'a> {
     generator: &'a mut MsdfGenerator,
     em_size: f32,
@@ -211,9 +219,6 @@ impl<'a> GlyphOutline<'a> {
     }
 
     /// Generate MSDF for the glyph.
-    ///
-    /// # Remarks
-    ///
     ///
     /// # Parameters
     /// - `size`: Specifies size and padding of the atlas region this glyph belongs to.
