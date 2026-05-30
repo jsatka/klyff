@@ -842,6 +842,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc89bf99e5dc15954a60f707c1e09d7540e5cd9af85fa75caa0b510bc08c5342"
 dependencies = [
  "euclid",
+ "serde",
  "svg_fmt",
 ]
 
@@ -852,6 +853,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df61bf483e837f88d5c2291dcf55c67be7e676b3a51acc48db3a7b163b91ed63"
 dependencies = [
  "num-traits",
+ "serde",
 ]
 
 [[package]]
@@ -1411,6 +1413,8 @@ dependencies = [
  "log",
  "pollster",
  "profiling",
+ "serde",
+ "serde_json",
  "skrifa 0.40.0",
  "swash",
  "wgpu",

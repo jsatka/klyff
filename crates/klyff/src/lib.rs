@@ -143,12 +143,12 @@
 //! ### Glyph atlas
 //!
 //! The generated distance fields / rasterized glyphs are cached on a texture atlas. By default
-//! this atlas is generated at runtime as new glyphs are drawn. You can also generate the atlas
-//! offline, then load it on startup with [`TextureAtlas::export()`] and
-//! [`TextureAtlas::import()`].
+//! this atlas is generated at runtime as new glyphs are drawn. With the `serde` feature you can
+//! also generate the atlas offline and save it with `TextureAtlas::bake()`, then reload it on
+//! startup with `TextureAtlas::from_baked()`.
 //!
 //! If you do not want new glyphs to be generated into the atlas during runtime, call
-//! [`TextureAtlas::freeze()`].
+//! [`TextureAtlas::freeze()`]; [`TextureAtlas::unfreeze()`] re-enables generation.
 //!
 //! ### Custom glyphs
 //!
@@ -187,3 +187,6 @@ pub use text::{
     Color, DecodedGlyph, Glow, GlyphColoring, GlyphStyleMap, Outline, Rect, Shadow, StyledText,
     StyledTextBuilder, Text, TextStyle,
 };
+
+#[cfg(feature = "serde")]
+pub use atlas::{AtlasState, BakeError, BakedAtlas};

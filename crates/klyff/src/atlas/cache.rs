@@ -88,6 +88,14 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Cache<K, V> {
         true
     }
 
+    /// Iterate over all live key-value pairs in arbitrary order.
+    ///
+    /// Walks the lookup map so evicted (freed) slots are skipped.
+    #[cfg(feature = "serde")]
+    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.map.iter().map(move |(k, &idx)| (k, &self.values[idx].1))
+    }
+
     /// Peek at the least-recently-used entry without changing the order.
     pub fn peek_lru(&self) -> Option<(&K, &V, u64)> {
         let idx = self.tail?;

@@ -209,8 +209,12 @@ impl TextureAtlas {
         };
 
         if let Some(v) = self.cache.get(&unsized_key) {
-            // Reuse if the cached padding is at least as large as requested.
-            if v.region.padding_x as usize >= req_px.0 && v.region.padding_y as usize >= req_px.1 {
+            // Reuse if the cached padding is at least as large as requested. When frozen, reuse
+            // unconditionally rather than evicting and regenerating at a larger padding.
+            if self.frozen
+                || (v.region.padding_x as usize >= req_px.0
+                    && v.region.padding_y as usize >= req_px.1)
+            {
                 return Ok(CachedGlyph::DistanceField {
                     region: v.region,
                     em_size: v.em_size,
@@ -228,6 +232,11 @@ impl TextureAtlas {
                 region: v.region,
                 bounds_em: v.bounds_em,
             });
+        }
+
+        // Frozen atlases never generate new glyphs; an uncached glyph renders as empty.
+        if self.frozen {
+            return Ok(CachedGlyph::EmptyGlyph);
         }
 
         let Some(font_ref) = font.skrifa() else {
@@ -443,5 +452,113 @@ impl TextureAtlas {
                 self.grow_size(device, encoder);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use skrifa::MetadataProvider;
+
+    use super::*;
+    use crate::{TextureAtlas, TextureAtlasDescriptor};
+
+    const OPEN_SANS: &[u8] = include_bytes!("../../../../fonts/OpenSans-Regular.ttf");
+
+    async fn request_device() -> Option<(wgpu::Device, wgpu::Queue)> {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::None,
+                compatible_surface: None,
+                force_fallback_adapter: false,
+            })
+            .await
+            .ok()?;
+        adapter
+            .request_device(&wgpu::DeviceDescriptor::default())
+            .await
+            .ok()
+    }
+
+    /// Generate a single glyph through the atlas, returning the resulting [`CachedGlyph`].
+    fn request_glyph(
+        atlas: &mut TextureAtlas,
+        font: &FontData,
+        generator: &mut klyff_msdf::MsdfGenerator,
+        font_id: fontdb::ID,
+        glyph_id: u16,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> CachedGlyph {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        atlas
+            .retrieve_or_generate_glyph(
+                GlyphKey::new(font_id, 32.0, glyph_id),
+                font,
+                generator,
+                None,
+                device,
+                queue,
+                &mut encoder,
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn frozen_atlas_serves_cached_but_not_new_glyphs() {
+        let Some((device, queue)) = pollster::block_on(request_device()) else {
+            eprintln!("no wgpu device available; skipping freeze test");
+            return;
+        };
+
+        let mut db = fontdb::Database::new();
+        db.load_font_data(OPEN_SANS.to_vec());
+        let font_id = db.faces().next().unwrap().id;
+        let face_index = db.face(font_id).unwrap().index;
+        let mut font_system =
+            cosmic_text::FontSystem::new_with_locale_and_db("en-US".to_string(), db);
+        let font = FontData::new(
+            font_system
+                .get_font(font_id, fontdb::Weight::NORMAL)
+                .unwrap(),
+            face_index,
+        );
+
+        let charmap = skrifa::FontRef::new(OPEN_SANS).unwrap().charmap();
+        let gid_a = charmap.map('a').unwrap().to_u32() as u16;
+        let gid_b = charmap.map('b').unwrap().to_u32() as u16;
+
+        let mut atlas = TextureAtlas::new(&device, TextureAtlasDescriptor::default());
+        let mut generator = klyff_msdf::MsdfGenerator::new();
+
+        // Cache glyph 'a' while unfrozen.
+        atlas.start_of_frame();
+        let cached_a = request_glyph(
+            &mut atlas, &font, &mut generator, font_id, gid_a, &device, &queue,
+        );
+        assert!(matches!(cached_a, CachedGlyph::DistanceField { .. }));
+
+        atlas.freeze();
+        assert!(atlas.is_frozen());
+
+        // A cached glyph is still served while frozen...
+        let frozen_a = request_glyph(
+            &mut atlas, &font, &mut generator, font_id, gid_a, &device, &queue,
+        );
+        assert!(matches!(frozen_a, CachedGlyph::DistanceField { .. }));
+
+        // ...but a new, uncached glyph is not generated.
+        let frozen_b = request_glyph(
+            &mut atlas, &font, &mut generator, font_id, gid_b, &device, &queue,
+        );
+        assert!(matches!(frozen_b, CachedGlyph::EmptyGlyph));
+
+        // Unfreezing re-enables generation for the previously missing glyph.
+        atlas.unfreeze();
+        assert!(!atlas.is_frozen());
+        let unfrozen_b = request_glyph(
+            &mut atlas, &font, &mut generator, font_id, gid_b, &device, &queue,
+        );
+        assert!(matches!(unfrozen_b, CachedGlyph::DistanceField { .. }));
     }
 }

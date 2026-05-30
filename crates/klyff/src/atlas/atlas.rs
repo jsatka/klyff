@@ -26,6 +26,7 @@ pub struct TextureAtlas {
     pub(super) padding_y: usize,
     pub(super) allow_grow: bool,
     pub(super) retain_glyphs_frame_duration: u64,
+    pub(super) frozen: bool,
 
     pub(super) scale_context: swash::scale::ScaleContext,
 }
@@ -119,12 +120,7 @@ impl TextureAtlas {
             })
             .collect();
 
-        let mut usage = wgpu::TextureUsages::COPY_DST
-            | wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::RENDER_ATTACHMENT;
-        if descriptor.allow_grow {
-            usage |= wgpu::TextureUsages::COPY_SRC;
-        }
+        let usage = texture_usage(descriptor.allow_grow);
         let (texture, sampler) = create_texture(device, size, usage);
         let bind_group = Self::create_bind_group(device, &texture, &sampler);
 
@@ -156,6 +152,7 @@ impl TextureAtlas {
                 .unwrap_or(super::DEFAULT_PADDING),
             allow_grow: descriptor.allow_grow,
             retain_glyphs_frame_duration: descriptor.retain_glyphs_frame_duration,
+            frozen: false,
             bind_group,
             scale_context: swash::scale::ScaleContext::new(),
             gpu_write: MtsdfGpuWriter::new(device),
@@ -190,7 +187,7 @@ impl TextureAtlas {
         })
     }
 
-    fn create_bind_group(
+    pub(super) fn create_bind_group(
         device: &wgpu::Device,
         texture: &wgpu::Texture,
         sampler: &wgpu::Sampler,
@@ -267,6 +264,27 @@ impl TextureAtlas {
         &self.bind_group
     }
 
+    /// Freezes the atlas so it stops generating new glyphs.
+    ///
+    /// While frozen, [`retrieve_or_generate_glyph`](Self::retrieve_or_generate_glyph) serves
+    /// glyphs already in the atlas but never generates, allocates, evicts, or grows: a request
+    /// for an uncached glyph returns [`CachedGlyph::EmptyGlyph`](super::CachedGlyph::EmptyGlyph)
+    /// instead. Useful together with a baked atlas (see [`from_baked`](Self::from_baked)) to
+    /// guarantee no runtime glyph generation.
+    pub fn freeze(&mut self) {
+        self.frozen = true;
+    }
+
+    /// Unfreezes the atlas, re-enabling runtime glyph generation. Reverses [`freeze`](Self::freeze).
+    pub fn unfreeze(&mut self) {
+        self.frozen = false;
+    }
+
+    /// Returns whether the atlas is currently frozen. See [`freeze`](Self::freeze).
+    pub fn is_frozen(&self) -> bool {
+        self.frozen
+    }
+
     /// Render all glyphs queued via `retrieve_or_generate_glyph` since the last call into
     /// their atlas regions. Must be called once per frame after encoding all text and
     /// before any pass that samples the atlas.
@@ -301,7 +319,22 @@ fn atlas_size_to_extent(
     }
 }
 
-fn create_texture(
+/// Texture usage flags for the atlas texture.
+///
+/// `COPY_SRC` is required to copy the texture when growing, and to read it back in `bake()`.
+/// It is enabled unconditionally when the `serde` feature is on so baking works even for
+/// non-growable atlases.
+pub(super) fn texture_usage(allow_grow: bool) -> wgpu::TextureUsages {
+    let mut usage = wgpu::TextureUsages::COPY_DST
+        | wgpu::TextureUsages::TEXTURE_BINDING
+        | wgpu::TextureUsages::RENDER_ATTACHMENT;
+    if allow_grow || cfg!(feature = "serde") {
+        usage |= wgpu::TextureUsages::COPY_SRC;
+    }
+    usage
+}
+
+pub(super) fn create_texture(
     device: &wgpu::Device,
     size: wgpu::Extent3d,
     usage: wgpu::TextureUsages,

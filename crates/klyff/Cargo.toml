@@ -16,7 +16,12 @@ log.workspace = true
 bytemuck.workspace = true
 bitflags.workspace = true
 profiling.workspace = true
+serde = { workspace = true, optional = true }
+
+[features]
+serde = ["dep:serde", "etagere/serialization"]
 
 [dev-dependencies]
 pollster.workspace = true
+serde_json.workspace = true
 wgpu = { workspace = true, features = ["dx12", "vulkan", "metal", "gles"] }
