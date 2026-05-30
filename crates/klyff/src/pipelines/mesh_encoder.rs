@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use super::{DEFAULT_BUFFER_SIZE, DecodedGlyph, EncoderContext, upload_buf};
-use crate::{CachedGlyph, FontData, GlyphKey, Rect, Text};
+use crate::{CachedGlyph, CustomGlyph, CustomGlyphFont, FontData, GlyphKey, Rect, Text};
 
 #[derive(bytemuck::Pod, bytemuck::Zeroable, Clone, Copy)]
 #[repr(C)]
@@ -47,6 +47,10 @@ pub struct MeshEncoder {
     decoded_glyphs_msdf: Vec<DecodedGlyph>,
     decoded_glyphs_rasterized: Vec<DecodedGlyph>,
 
+    // Custom glyphs detected during the last `encode`, for application code to render.
+    custom_glyph_font: Option<fontdb::ID>,
+    custom_glyphs: Vec<CustomGlyph>,
+
     errored_glyph_ids: HashSet<u16>,
     errored_font_ids: HashSet<fontdb::ID>,
 }
@@ -81,9 +85,27 @@ impl MeshEncoder {
             rasterized_index_count: 0,
             decoded_glyphs_msdf: vec![],
             decoded_glyphs_rasterized: vec![],
+            custom_glyph_font: None,
+            custom_glyphs: vec![],
             errored_glyph_ids: HashSet::new(),
             errored_font_ids: HashSet::new(),
         }
+    }
+
+    /// Register the font whose glyphs should be treated as custom glyphs.
+    ///
+    /// Pass the handle returned by [`crate::setup_custom_glyph_font`]. Glyphs shaped with this font
+    /// are not rendered; they are collected and surfaced via [`Self::custom_glyphs`]. Pass `None`
+    /// to disable custom-glyph detection.
+    pub fn set_custom_glyph_font(&mut self, font: Option<CustomGlyphFont>) {
+        self.custom_glyph_font = font.map(|f| f.id());
+    }
+
+    /// Custom glyphs detected during the last call to [`Self::encode`].
+    ///
+    /// Empty unless a custom-glyph font was registered with [`Self::set_custom_glyph_font`].
+    pub fn custom_glyphs(&self) -> &[CustomGlyph] {
+        &self.custom_glyphs
     }
 
     pub fn msdf_vertex_buffer_layout() -> wgpu::VertexBufferLayout<'static> {
@@ -192,6 +214,7 @@ impl MeshEncoder {
         self.rasterized_index_write.clear();
         self.decoded_glyphs_msdf.clear();
         self.decoded_glyphs_rasterized.clear();
+        self.custom_glyphs.clear();
 
         let mut msdf_vertex_idx: u16 = 0;
         let mut rasterized_vertex_idx: u16 = 0;
@@ -211,6 +234,28 @@ impl MeshEncoder {
                 for layout_run in text.text_buffer.layout_runs() {
                     for glyph in layout_run.glyphs {
                         let em_size = glyph.font_size * text.scale;
+
+                        // Custom glyphs are empty placeholders identified by their font. Record
+                        // their layout box for the application to render and skip atlas processing.
+                        if Some(glyph.font_id) == self.custom_glyph_font {
+                            let pen_x =
+                                text.region.min.x + (glyph.x + glyph.x_offset) * text.scale;
+                            let baseline_y = text.region.min.y
+                                + (layout_run.line_y + glyph.y + glyph.y_offset) * text.scale;
+                            let width = glyph.w * text.scale;
+                            let height =
+                                glyph.line_height_opt.unwrap_or(glyph.font_size) * text.scale;
+                            self.custom_glyphs.push(CustomGlyph {
+                                id: glyph.metadata as u64,
+                                text_id: text.id,
+                                rect: Rect {
+                                    min: glam::vec2(pen_x, baseline_y - height),
+                                    max: glam::vec2(pen_x + width, baseline_y),
+                                },
+                                em_size,
+                            });
+                            continue;
+                        }
 
                         let Some(font_data) = FontData::from_glyph(ctx.font_system, glyph) else {
                             if !self.errored_font_ids.contains(&glyph.font_id) {

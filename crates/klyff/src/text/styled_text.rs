@@ -152,9 +152,29 @@ impl StyledTextBuilder {
         self
     }
 
-    /// Reserved for future custom-glyph support — currently unimplemented.
-    pub fn push_custom_glyph(self, _id: u64) -> Self {
-        todo!("custom glyphs are not yet supported")
+    /// Append a custom glyph placeholder.
+    ///
+    /// Inserts [`crate::CUSTOM_GLYPH_CHAR`] shaped with the bundled PUA font (load it once with
+    /// [`crate::setup_custom_glyph_font`]). The glyph is empty, so klyff never draws it; instead it
+    /// reserves a `width` x `height` box in the layout (`width` becomes the glyph's advance via its
+    /// font size, `height` its line height) and is surfaced afterwards via
+    /// [`crate::MeshEncoder::custom_glyphs`] / [`crate::TextRenderer::custom_glyphs`], keyed by
+    /// `id`.
+    ///
+    /// `width` and `height` are in the same logical units as the buffer metrics (i.e. before
+    /// [`StyledText::scale`] is applied).
+    pub fn push_custom_glyph(mut self, id: u64, width: f32, height: f32) -> Self {
+        let attrs = cosmic_text::Attrs::new()
+            .family(cosmic_text::Family::Name(super::CUSTOM_GLYPH_FAMILY))
+            .metadata(id as usize)
+            .metrics(cosmic_text::Metrics::new(width, height));
+        // Custom glyphs are detected by font id and never reach style routing, so this span does
+        // not allocate a style slot; its `metadata` carries the custom-glyph `id` instead.
+        self.spans.push((
+            super::CUSTOM_GLYPH_CHAR.to_string(),
+            AttrsOwned::new(&attrs),
+        ));
+        self
     }
 
     /// Finalise the buffer (rich-text layout + shape) and return the [`StyledText`].

@@ -284,6 +284,51 @@ fn render_cjk() {
 }
 
 #[test]
+fn render_custom_glyphs() {
+    use klyff::cosmic_text::{Attrs, Family, Metrics};
+
+    let Some((device, queue)) = pollster::block_on(request_device()) else {
+        return;
+    };
+    let mut font_system = make_font_system();
+    let custom_font = klyff::setup_custom_glyph_font(&mut font_system);
+
+    let default_attrs = Attrs::new().family(Family::Name("Open Sans"));
+    let text = klyff::StyledTextBuilder::new(
+        Rect::from_xywh(0.0, 0.0, WIDTH as f32, HEIGHT as f32),
+        &mut font_system,
+        Metrics::new(48.0, 60.0),
+    )
+    .push_text("ab", &default_attrs, style())
+    .push_custom_glyph(42, 40.0, 30.0)
+    .push_text("cd", &default_attrs, style())
+    .push_custom_glyph(7, 24.0, 24.0)
+    .finish(&mut font_system, &default_attrs);
+
+    let mut renderer = TextRenderer::new(&device, SURFACE_FORMAT);
+    renderer.set_custom_glyph_font(Some(custom_font));
+    render_frame(&device, &queue, &mut renderer, &mut font_system, &[text]);
+
+    let custom = renderer.custom_glyphs();
+    assert_eq!(custom.len(), 2, "expected two detected custom glyphs");
+
+    let ids: Vec<u64> = custom.iter().map(|g| g.id).collect();
+    assert!(ids.contains(&42) && ids.contains(&7), "ids: {ids:?}");
+
+    for g in custom {
+        assert_eq!(g.text_id, 0);
+        assert!(g.rect.width() > 0.0, "custom glyph should reserve width");
+        assert!(g.rect.height() > 0.0, "custom glyph should reserve height");
+    }
+
+    // The first custom glyph (id 42) requests a 40x30 box; it should be wider than the
+    // second (id 7) which requests 24x24.
+    let g42 = custom.iter().find(|g| g.id == 42).unwrap();
+    let g7 = custom.iter().find(|g| g.id == 7).unwrap();
+    assert!(g42.rect.width() > g7.rect.width());
+}
+
+#[test]
 fn render_emoji() {
     let Some((device, queue)) = pollster::block_on(request_device()) else {
         return;

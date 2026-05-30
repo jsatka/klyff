@@ -1,7 +1,7 @@
 use crate::{
-    DecodedGlyph, EncoderContext, Features, GlyphMaterial, MaterialEncoder, MeshEncoder,
-    MsdfTextPipeline, RasterizedTextPipeline, Rect, ScreenSizeUniform, StyledText, TextStyle,
-    TextureAtlas,
+    CustomGlyph, CustomGlyphFont, DecodedGlyph, EncoderContext, Features, GlyphMaterial,
+    MaterialEncoder, MeshEncoder, MsdfTextPipeline, RasterizedTextPipeline, Rect, ScreenSizeUniform,
+    StyledText, TextStyle, TextureAtlas,
 };
 
 /// A single MSDF sub-pass — the material encoder that feeds the shared pipeline.
@@ -186,6 +186,23 @@ impl TextRenderer {
                 builder(&style, &glyph, gradient_region)
             });
         });
+    }
+
+    /// Register the font whose glyphs should be treated as custom glyphs.
+    ///
+    /// Pass the handle returned by [`crate::setup_custom_glyph_font`]. After registering, custom
+    /// glyphs inserted via [`crate::StyledTextBuilder::push_custom_glyph`] are detected during
+    /// [`Self::prepare`] and surfaced by [`Self::custom_glyphs`]. Pass `None` to disable detection.
+    pub fn set_custom_glyph_font(&mut self, font: Option<CustomGlyphFont>) {
+        self.mesh_encoder.set_custom_glyph_font(font);
+    }
+
+    /// Custom glyphs detected during the last call to [`Self::prepare`].
+    ///
+    /// Empty unless a custom-glyph font was registered with [`Self::set_custom_glyph_font`]. klyff
+    /// does not render these; use their positions to draw application-specific content.
+    pub fn custom_glyphs(&self) -> &[CustomGlyph] {
+        self.mesh_encoder.custom_glyphs()
     }
 
     /// Submit draw calls for the prepared frame into a [`wgpu::RenderPass<'a>].

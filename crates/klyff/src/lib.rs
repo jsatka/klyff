@@ -184,8 +184,9 @@ pub use pipelines::{
 };
 pub use renderer::TextRenderer;
 pub use text::{
-    Color, DecodedGlyph, Glow, GlyphColoring, GlyphStyleMap, Outline, Rect, Shadow, StyledText,
-    StyledTextBuilder, Text, TextStyle,
+    CUSTOM_GLYPH_CHAR, Color, CustomGlyph, CustomGlyphFont, DecodedGlyph, Glow, GlyphColoring,
+    GlyphStyleMap, Outline, Rect, Shadow, StyledText, StyledTextBuilder, Text, TextStyle,
+    setup_custom_glyph_font,
 };
 
 #[cfg(feature = "serde")]
