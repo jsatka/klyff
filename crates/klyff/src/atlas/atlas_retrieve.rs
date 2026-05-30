@@ -2,7 +2,7 @@ use klyff_msdf::MsdfGenerator;
 use skrifa::MetadataProvider;
 pub use skrifa::outline::DrawError;
 
-use super::atlas::{GlyphCacheKey, GlyphCacheValue};
+use super::types::{GlyphCacheKey, GlyphCacheValue};
 use crate::Rect;
 
 use super::TextureAtlas;
@@ -67,11 +67,11 @@ impl FontData {
     }
 
     fn skrifa(&self) -> Option<skrifa::FontRef<'_>> {
-        skrifa::FontRef::from_index(&self.font.data(), self.face_index).ok()
+        skrifa::FontRef::from_index(self.font.data(), self.face_index).ok()
     }
 
     fn swash(&self) -> Option<swash::FontRef<'_>> {
-        swash::FontRef::from_index(&self.font.data(), self.face_index as usize)
+        swash::FontRef::from_index(self.font.data(), self.face_index as usize)
     }
 }
 
@@ -186,10 +186,9 @@ impl TextureAtlas {
         font: &FontData,
         generator: &mut MsdfGenerator,
         padding_request: Option<(usize, usize)>,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
+        wgpu_resources: (&wgpu::Device, &wgpu::Queue, &mut wgpu::CommandEncoder),
     ) -> Result<CachedGlyph, WriteGlyphError> {
+        let (device, queue, encoder) = wgpu_resources;
         profiling::scope!("TextureAtlas::retrieve_or_generate_glyph");
         if self.empty_glyphs.contains(&(key.font, key.id.into())) {
             return Ok(CachedGlyph::EmptyGlyph);
@@ -275,7 +274,7 @@ impl TextureAtlas {
 
                 let (region, alloc_id) = self
                     .try_allocate(device, encoder, (width, height), req_px)
-                    .ok_or_else(|| WriteGlyphError::OutOfAtlasSpace)?;
+                    .ok_or(WriteGlyphError::OutOfAtlasSpace)?;
                 self.cache.insert(
                     unsized_key,
                     GlyphCacheValue {
@@ -329,17 +328,17 @@ impl TextureAtlas {
                 let bounds_em = Rect {
                     min: glam::vec2(
                         image.placement.left as f32 / rasterize_size,
-                        (image.placement.top as i32 - height as i32) as f32 / rasterize_size,
+                        (image.placement.top - height as i32) as f32 / rasterize_size,
                     ),
                     max: glam::vec2(
-                        (image.placement.left as i32 + width as i32) as f32 / rasterize_size,
+                        (image.placement.left + width as i32) as f32 / rasterize_size,
                         image.placement.top as f32 / rasterize_size,
                     ),
                 };
 
                 let (region, alloc_id) = self
                     .try_allocate(device, encoder, (width, height), (0, 0))
-                    .ok_or_else(|| WriteGlyphError::OutOfAtlasSpace)?;
+                    .ok_or(WriteGlyphError::OutOfAtlasSpace)?;
                 self.cache.insert(
                     sized_key,
                     GlyphCacheValue {
@@ -353,8 +352,8 @@ impl TextureAtlas {
                 log::trace!(
                     "Atlas: Allocating glyph ID={} at x={}, y={}, w={}, h={}, layer={}",
                     key.id,
-                    region.min_x as u32,
-                    region.min_y as u32,
+                    region.min_x,
+                    region.min_y,
                     width as u32,
                     height as u32,
                     region.layer
@@ -365,8 +364,8 @@ impl TextureAtlas {
                         texture: &self.texture,
                         mip_level: 0,
                         origin: wgpu::Origin3d {
-                            x: region.min_x as u32,
-                            y: region.min_y as u32,
+                            x: region.min_x,
+                            y: region.min_y,
                             z: region.layer,
                         },
                         aspect: wgpu::TextureAspect::All,
@@ -497,9 +496,7 @@ mod tests {
                 font,
                 generator,
                 None,
-                device,
-                queue,
-                &mut encoder,
+                (device, queue, &mut encoder),
             )
             .unwrap()
     }
@@ -534,7 +531,13 @@ mod tests {
         // Cache glyph 'a' while unfrozen.
         atlas.start_of_frame();
         let cached_a = request_glyph(
-            &mut atlas, &font, &mut generator, font_id, gid_a, &device, &queue,
+            &mut atlas,
+            &font,
+            &mut generator,
+            font_id,
+            gid_a,
+            &device,
+            &queue,
         );
         assert!(matches!(cached_a, CachedGlyph::DistanceField { .. }));
 
@@ -543,13 +546,25 @@ mod tests {
 
         // A cached glyph is still served while frozen...
         let frozen_a = request_glyph(
-            &mut atlas, &font, &mut generator, font_id, gid_a, &device, &queue,
+            &mut atlas,
+            &font,
+            &mut generator,
+            font_id,
+            gid_a,
+            &device,
+            &queue,
         );
         assert!(matches!(frozen_a, CachedGlyph::DistanceField { .. }));
 
         // ...but a new, uncached glyph is not generated.
         let frozen_b = request_glyph(
-            &mut atlas, &font, &mut generator, font_id, gid_b, &device, &queue,
+            &mut atlas,
+            &font,
+            &mut generator,
+            font_id,
+            gid_b,
+            &device,
+            &queue,
         );
         assert!(matches!(frozen_b, CachedGlyph::EmptyGlyph));
 
@@ -557,7 +572,13 @@ mod tests {
         atlas.unfreeze();
         assert!(!atlas.is_frozen());
         let unfrozen_b = request_glyph(
-            &mut atlas, &font, &mut generator, font_id, gid_b, &device, &queue,
+            &mut atlas,
+            &font,
+            &mut generator,
+            font_id,
+            gid_b,
+            &device,
+            &queue,
         );
         assert!(matches!(unfrozen_b, CachedGlyph::DistanceField { .. }));
     }

@@ -72,10 +72,10 @@ mod test {
     #[test]
     fn should_not_intersect() {
         let intersect = super::segment_intersection(
-            vec2(-266.352692, 449.187866),
-            vec2(-185.505295, 421.243469),
-            vec2(-184.955231, 421.053345),
-            vec2(-93.310852, 389.377014),
+            vec2(-266.3527, 4449.188),
+            vec2(-185.5053, 4421.2437),
+            vec2(-184.95523, 421.05334),
+            vec2(-93.31085, 389.377),
         );
         assert!(
             !matches!(

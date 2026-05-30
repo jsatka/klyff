@@ -3,8 +3,8 @@ mod style;
 mod styled_text;
 mod text;
 
-pub use custom_glyph::{CUSTOM_GLYPH_CHAR, CustomGlyph, CustomGlyphFont, setup_custom_glyph_font};
 pub(crate) use custom_glyph::CUSTOM_GLYPH_FAMILY;
+pub use custom_glyph::{CUSTOM_GLYPH_CHAR, CustomGlyph, CustomGlyphFont, setup_custom_glyph_font};
 pub use style::{Glow, GlyphColoring, Outline, Shadow, TextStyle};
 pub use styled_text::{GlyphStyleMap, StyledText, StyledTextBuilder};
 pub use text::{DecodedGlyph, Text};

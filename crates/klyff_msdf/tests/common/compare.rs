@@ -96,5 +96,5 @@ pub fn compare_image_with_threshold(
     }
 
     let ratio = deviations as f32 / total as f32;
-    return (ratio <= max_deviation_ratio, ratio);
+    (ratio <= max_deviation_ratio, ratio)
 }

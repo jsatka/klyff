@@ -108,11 +108,11 @@ impl<'a> OutlineProvider for SkrifaOutlineProvider<'a> {
         };
 
         let format = outlines.format();
-        let reversed = match format {
+        let reversed = matches!(
+            format,
             Some(skrifa::outline::OutlineGlyphFormat::Cff)
-            | Some(skrifa::outline::OutlineGlyphFormat::Cff2) => true,
-            _ => false,
-        };
+                | Some(skrifa::outline::OutlineGlyphFormat::Cff2)
+        );
         collector.set_reversed(reversed);
         glyph
             .draw(

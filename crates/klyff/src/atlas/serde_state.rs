@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use super::TextureAtlas;
-use super::atlas::{self, GlyphCacheKey, GlyphCacheValue};
+use super::types::{self, GlyphCacheKey, GlyphCacheValue};
 use crate::Rect;
 
 /// Bytes per pixel of the atlas texture (`Rgba8Unorm`).
@@ -294,8 +294,8 @@ impl TextureAtlas {
             height: state.height,
             depth_or_array_layers: state.layers,
         };
-        let usage = atlas::texture_usage(state.allow_grow);
-        let (texture, sampler) = atlas::create_texture(device, size, usage);
+        let usage = types::texture_usage(state.allow_grow);
+        let (texture, sampler) = types::create_texture(device, size, usage);
         let bind_group = TextureAtlas::create_bind_group(device, &texture, &sampler);
 
         queue.write_texture(
@@ -497,9 +497,7 @@ mod tests {
                     &font_data,
                     &mut generator,
                     None,
-                    &device,
-                    &queue,
-                    &mut encoder,
+                    (&device, &queue, &mut encoder),
                 )
                 .unwrap();
         }

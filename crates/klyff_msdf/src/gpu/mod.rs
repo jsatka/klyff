@@ -371,6 +371,21 @@ impl MtsdfGpuWriter {
     }
 }
 
+fn push_segments(out: &mut Vec<SegmentGpu>, segs: &[Segment], soa: &SegmentSoa) {
+    out.reserve(segs.len());
+    for (i, seg) in segs.iter().enumerate() {
+        out.push(SegmentGpu {
+            from: seg.from.to_array(),
+            to: seg.to.to_array(),
+            mid: seg.mid.to_array(),
+            tangent: soa.tangent[i].to_array(),
+            tangent_unit: soa.tangent_unit[i].to_array(),
+            inv_tangent_len_sq: soa.inv_tangent_len_sq[i],
+            color_mask: soa.color_mask[i] as u32,
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -408,20 +423,5 @@ mod tests {
             "shader/pipeline failed validation: {:?}",
             err
         );
-    }
-}
-
-fn push_segments(out: &mut Vec<SegmentGpu>, segs: &[Segment], soa: &SegmentSoa) {
-    out.reserve(segs.len());
-    for (i, seg) in segs.iter().enumerate() {
-        out.push(SegmentGpu {
-            from: seg.from.to_array(),
-            to: seg.to.to_array(),
-            mid: seg.mid.to_array(),
-            tangent: soa.tangent[i].to_array(),
-            tangent_unit: soa.tangent_unit[i].to_array(),
-            inv_tangent_len_sq: soa.inv_tangent_len_sq[i],
-            color_mask: soa.color_mask[i] as u32,
-        });
     }
 }

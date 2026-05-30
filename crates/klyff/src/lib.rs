@@ -166,16 +166,21 @@
 //! any change to vertex buffer layout or bind group layout will be considered a breaking change.
 
 pub mod atlas;
+mod data;
 mod features;
 mod pipelines;
 mod renderer;
-mod text;
 
 pub use atlas::{
     AtlasRegion, AtlasSize, CachedGlyph, FontData, GlyphKey, TextureAtlas, TextureAtlasDescriptor,
     WriteGlyphError,
 };
 pub use cosmic_text;
+pub use data::{
+    CUSTOM_GLYPH_CHAR, Color, CustomGlyph, CustomGlyphFont, DecodedGlyph, Glow, GlyphColoring,
+    GlyphStyleMap, Outline, Rect, Shadow, StyledText, StyledTextBuilder, Text, TextStyle,
+    setup_custom_glyph_font,
+};
 pub use features::Features;
 pub use fontdb;
 pub use pipelines::{
@@ -183,11 +188,6 @@ pub use pipelines::{
     RasterizedTextPipeline, ScreenSizeUniform,
 };
 pub use renderer::TextRenderer;
-pub use text::{
-    CUSTOM_GLYPH_CHAR, Color, CustomGlyph, CustomGlyphFont, DecodedGlyph, Glow, GlyphColoring,
-    GlyphStyleMap, Outline, Rect, Shadow, StyledText, StyledTextBuilder, Text, TextStyle,
-    setup_custom_glyph_font,
-};
 
 #[cfg(feature = "serde")]
 pub use atlas::{AtlasState, BakeError, BakedAtlas};

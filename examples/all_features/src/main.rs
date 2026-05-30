@@ -279,7 +279,6 @@ fn build_text(
             spread: 0.0,
             roundness: 0.5,
         },
-        ..Default::default()
     };
     klyff::StyledTextBuilder::new(region, font_system, Metrics::new(72.0, 90.0))
         .push_text("klyff text rendering 💁👌🎍😍 ", &default_attrs, style)

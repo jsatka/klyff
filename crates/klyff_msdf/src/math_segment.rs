@@ -237,7 +237,7 @@ pub(crate) fn signed_dist_point_to_segment(pos: Vec2, from: Vec2, mid: Vec2, to:
 
         let mut min_dist = f32::MAX;
         for t in [t1, t2, t3, Some(0.), Some(1.)].into_iter().flatten() {
-            if t < 0. || t > 1. {
+            if !(0. ..=1.).contains(&t) {
                 continue;
             }
 

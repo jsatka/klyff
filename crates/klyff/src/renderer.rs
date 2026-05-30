@@ -1,7 +1,7 @@
 use crate::{
     CustomGlyph, CustomGlyphFont, DecodedGlyph, EncoderContext, Features, GlyphMaterial,
-    MaterialEncoder, MeshEncoder, MsdfTextPipeline, RasterizedTextPipeline, Rect, ScreenSizeUniform,
-    StyledText, TextStyle, TextureAtlas,
+    MaterialEncoder, MeshEncoder, MsdfTextPipeline, RasterizedTextPipeline, Rect,
+    ScreenSizeUniform, StyledText, TextStyle, TextureAtlas,
 };
 
 /// A single MSDF sub-pass — the material encoder that feeds the shared pipeline.
@@ -10,17 +10,19 @@ struct MsdfPass {
     material_builder: fn(&TextStyle, &DecodedGlyph, Rect) -> GlyphMaterial,
 }
 
+struct MsdfMultiPass {
+    fill: MsdfPass,
+    stroke_in: Option<MsdfPass>,
+    glow_in: Option<MsdfPass>,
+    stroke_out: Option<MsdfPass>,
+    glow_out: Option<MsdfPass>,
+    shadow: Option<MsdfPass>,
+}
+
 /// Passes for rendering MSDF path, either single pass or layered multi pass.
 enum MsdfPasses {
     Single(MsdfPass),
-    Multi {
-        fill: MsdfPass,
-        stroke_in: Option<MsdfPass>,
-        glow_in: Option<MsdfPass>,
-        stroke_out: Option<MsdfPass>,
-        glow_out: Option<MsdfPass>,
-        shadow: Option<MsdfPass>,
-    },
+    Multi(Box<MsdfMultiPass>),
 }
 
 /// Text renderer with MSDF.
@@ -92,7 +94,7 @@ impl TextRenderer {
                 }
             };
 
-        let multi = MsdfPasses::Multi {
+        let multi = MsdfPasses::Multi(Box::new(MsdfMultiPass {
             fill: make_pass(material_fill),
             stroke_in: features
                 .contains(Features::STROKE_IN)
@@ -109,7 +111,7 @@ impl TextRenderer {
             shadow: features
                 .contains(Features::SHADOW)
                 .then(|| make_pass(material_shadow)),
-        };
+        }));
 
         Self {
             enabled_features: features,
@@ -221,14 +223,15 @@ impl TextRenderer {
                     &p.encoder,
                 );
             }
-            MsdfPasses::Multi {
-                fill,
-                stroke_in,
-                glow_in,
-                stroke_out,
-                glow_out,
-                shadow,
-            } => {
+            MsdfPasses::Multi(multi_pass) => {
+                let MsdfMultiPass {
+                    fill,
+                    stroke_in,
+                    glow_in,
+                    stroke_out,
+                    glow_out,
+                    shadow,
+                } = multi_pass.as_ref();
                 // Back-to-front draw order so alpha blending composites correctly.
                 for p in [
                     shadow.as_ref(),
@@ -256,14 +259,15 @@ impl TextRenderer {
     fn passes_mut(p: &mut MsdfPasses, mut f: impl FnMut(&mut MsdfPass)) {
         match p {
             MsdfPasses::Single(pass) => f(pass),
-            MsdfPasses::Multi {
-                fill,
-                stroke_in,
-                glow_in,
-                stroke_out,
-                glow_out,
-                shadow,
-            } => {
+            MsdfPasses::Multi(multi_pass) => {
+                let MsdfMultiPass {
+                    fill,
+                    stroke_in,
+                    glow_in,
+                    stroke_out,
+                    glow_out,
+                    shadow,
+                } = multi_pass.as_mut();
                 f(fill);
                 if let Some(p) = stroke_in {
                     f(p);

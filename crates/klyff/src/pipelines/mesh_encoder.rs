@@ -238,8 +238,7 @@ impl MeshEncoder {
                         // Custom glyphs are empty placeholders identified by their font. Record
                         // their layout box for the application to render and skip atlas processing.
                         if Some(glyph.font_id) == self.custom_glyph_font {
-                            let pen_x =
-                                text.region.min.x + (glyph.x + glyph.x_offset) * text.scale;
+                            let pen_x = text.region.min.x + (glyph.x + glyph.x_offset) * text.scale;
                             let baseline_y = text.region.min.y
                                 + (layout_run.line_y + glyph.y + glyph.y_offset) * text.scale;
                             let width = glyph.w * text.scale;
@@ -269,9 +268,7 @@ impl MeshEncoder {
                             &font_data,
                             msdf_generator,
                             padding,
-                            ctx.device,
-                            ctx.queue,
-                            ctx.cmd_encoder,
+                            (ctx.device, ctx.queue, ctx.cmd_encoder),
                         ) {
                             Ok(g) => g,
                             Err(e) => {

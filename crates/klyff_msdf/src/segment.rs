@@ -253,10 +253,11 @@ impl<'a> SegmentCollector<'a> {
         }
         self.current_pos = p;
 
-        if let CheckTeardropState::MightTeardrop { start_vector } = self.check_teardrop_state
-            && let Some(last_vector_end) = self.last_vector_end
-        {
-            if super::math_curve::is_corner(last_vector_end, start_vector) {
+        match self.check_teardrop_state {
+            CheckTeardropState::MightTeardrop { start_vector }
+                if let Some(last_vector_end) = self.last_vector_end
+                    && super::math_curve::is_corner(last_vector_end, start_vector) =>
+            {
                 cycle_color(&mut self.color);
                 let midindex = self.segs.len().midpoint(self.current_subpath_start_at) / 2;
                 for seg in &mut self.segs[midindex..] {
@@ -264,6 +265,7 @@ impl<'a> SegmentCollector<'a> {
                 }
                 self.segs[midindex].prev_angle = None;
             }
+            _ => (),
         }
 
         if let Some(start_seg) = self.segs.get_mut(self.current_subpath_start_at)

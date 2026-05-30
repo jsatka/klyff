@@ -1,16 +1,16 @@
-mod atlas;
 mod atlas_retrieve;
 mod cache;
 mod size;
+mod types;
 
 #[cfg(feature = "serde")]
 mod serde_state;
 
 pub use skrifa;
 
-pub use atlas::{TextureAtlas, TextureAtlasDescriptor};
 pub use atlas_retrieve::{AtlasRegion, CachedGlyph, FontData, GlyphKey, WriteGlyphError};
 pub use size::AtlasSize;
+pub use types::{TextureAtlas, TextureAtlasDescriptor};
 
 #[cfg(feature = "serde")]
 pub use serde_state::{AtlasState, BakeError, BakedAtlas};

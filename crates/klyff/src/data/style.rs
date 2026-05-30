@@ -3,7 +3,7 @@ use crate::Color;
 /// Styling of texts.
 ///
 /// Note that styles that are not enabled in [`crate::Features`] are ignored.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Default)]
 pub struct TextStyle {
     /// The text body's color.
     pub color: GlyphColoring,
@@ -17,19 +17,6 @@ pub struct TextStyle {
     pub glow_in: Glow,
     /// The text's shadow. Does not consider additional thickness from outer stroke or outer glow.
     pub shadow: Shadow,
-}
-
-impl Default for TextStyle {
-    fn default() -> Self {
-        Self {
-            color: GlyphColoring::default(),
-            stroke_out: Outline::default(),
-            stroke_in: Outline::default(),
-            glow_out: Glow::default(),
-            glow_in: Glow::default(),
-            shadow: Shadow::default(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

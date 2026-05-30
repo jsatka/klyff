@@ -223,7 +223,7 @@ impl<'a> GlyphOutline<'a> {
     /// # Parameters
     /// - `size`: Specifies size and padding of the atlas region this glyph belongs to.
     /// - `msdf_pixel_type`: Format of each pixel. For uploading to GPU, use
-    /// [`MsdfPixelFormat::Rgba8`].
+    ///   [`MsdfPixelFormat::Rgba8`].
     ///
     /// # Returns
     /// The raw bytes data in row-major, RGB format (indexed by `(x + y * width) * 3`).

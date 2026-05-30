@@ -20,7 +20,7 @@ pub fn compare_font_render(
     let glyph_id = font_ref
         .charmap()
         .map(character)
-        .expect(&format!("{character} is not valid character in font"));
+        .unwrap_or_else(|| panic!("{character} is not valid character in font"));
     let skrifa_provider = SkrifaOutlineProvider::new(font_ref.clone(), glyph_id);
 
     const PPEM: f32 = 100.;
@@ -127,14 +127,14 @@ pub fn compare_font_render(
         buffer: &mtsdf_true_content,
     };
 
-    let Some(ref_image) = std::fs::File::open(&ref_img_path)
+    let Some(ref_image) = std::fs::File::open(ref_img_path)
         .map(std::io::BufReader::new)
         .ok()
         .and_then(|r| image::load(r, image::ImageFormat::Png).ok())
     else {
         println!("No existing reference image found. Generating a new one.");
         to_dyn_image(msdf_content, w, h)
-            .save(&ref_img_path)
+            .save(ref_img_path)
             .expect("Failed to save reference image");
 
         return;
@@ -144,8 +144,7 @@ pub fn compare_font_render(
         height: inner_height,
         buffer: &ref_image
             .resize(w, h, image::imageops::FilterType::Triangle)
-            .to_luma8()
-            .to_vec(),
+            .to_luma8(),
     };
 
     let (msdf_valid, msdf_deviation) = compare_image(&msdf_cmp_image, &ref_image);
