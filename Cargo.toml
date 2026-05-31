@@ -5,6 +5,7 @@ members = [
     "examples/hello_world",
     "examples/custom_pipeline",
     "examples/all_features",
+    "examples/prebaked_atlas",
 ]
 resolver = "2"
 

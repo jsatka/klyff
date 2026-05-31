@@ -64,10 +64,6 @@ pub(super) struct GlyphCacheValue {
 ///
 /// The default option creates an atlas with the maximum allowed texture size, and grow into a
 /// texture array if it runs out.
-///
-/// You must create this struct with `..Default::default()` since this struct is non
-/// non_exhaustive.
-#[non_exhaustive]
 pub struct TextureAtlasDescriptor {
     /// Initial size of the atlas. Will be clamped to maximum allowed texture size by the device.
     pub initial_size: AtlasSize,

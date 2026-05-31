@@ -66,11 +66,11 @@ impl FontData {
         Some(Self { font, face_index })
     }
 
-    fn skrifa(&self) -> Option<skrifa::FontRef<'_>> {
+    pub fn skrifa(&self) -> Option<skrifa::FontRef<'_>> {
         skrifa::FontRef::from_index(self.font.data(), self.face_index).ok()
     }
 
-    fn swash(&self) -> Option<swash::FontRef<'_>> {
+    pub fn swash(&self) -> Option<swash::FontRef<'_>> {
         swash::FontRef::from_index(self.font.data(), self.face_index as usize)
     }
 }

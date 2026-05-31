@@ -144,20 +144,22 @@
 //!
 //! The generated distance fields / rasterized glyphs are cached on a texture atlas. By default
 //! this atlas is generated at runtime as new glyphs are drawn. With the `serde` feature you can
-//! also generate the atlas offline and save it with `TextureAtlas::bake()`, then reload it on
-//! startup with `TextureAtlas::from_baked()`.
+//! also generate the atlas offline and save it with [`TextureAtlas::bake()`], then reload it on
+//! startup with [`TextureAtlas::from_baked()`].
 //!
 //! If you do not want new glyphs to be generated into the atlas during runtime, call
 //! [`TextureAtlas::freeze()`]; [`TextureAtlas::unfreeze()`] re-enables generation.
 //!
+//! See the `prebaked_atlas` example for desmonstration of this feature.
+//!
 //! ### Custom glyphs
 //!
-//! [StyledText] supports injecting custom glyphs into text. They are represented with an empty
+//! [`StyledText`] supports injecting custom glyphs into text. They are represented with an empty
 //! glyph in the Private Use Area (PUA) defined by a custom font. You can set it up by calling
 //! [`setup_custom_glyph_font`].
 //!
 //! Klyff does not handle rendering custom glyphs, instead it stores the processed glyphs and
-//! their position in a [Vec] which can be read back and rendered later by application code. Both
+//! their position in a [`Vec`] which can be read back and rendered later by application code. Both
 //! [`TextRenderer`] and [`MeshEncoder`] supports this operation.
 //!
 //! ### Versioning

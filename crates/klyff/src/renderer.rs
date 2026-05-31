@@ -124,6 +124,10 @@ impl TextRenderer {
         }
     }
 
+    pub fn msdf_generator(&mut self) -> &mut klyff_msdf::MsdfGenerator {
+        &mut self.msdf_generator
+    }
+
     /// Prepare the renderer for rendering a set of text instances. Call once per frame.
     pub fn prepare(
         &mut self,
