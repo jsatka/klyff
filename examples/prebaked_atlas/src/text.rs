@@ -28,8 +28,6 @@ impl KlyffState {
     /// Unlike the standard `setup`, this accepts components that were created externally for
     /// atlas baking, which is the core pattern demonstrated by this example.
     pub fn setup_with_atlas(
-        _device: &wgpu::Device,
-        _surface_format: wgpu::TextureFormat,
         size: (u32, u32),
         atlas: TextureAtlas,
         text_renderer: TextRenderer,

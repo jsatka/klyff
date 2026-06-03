@@ -1,14 +1,4 @@
 //! Serializable snapshot of a [`TextureAtlas`], gated behind the `serde` feature.
-//!
-//! A snapshot captures everything needed to reconstruct an atlas without regenerating any
-//! glyphs: the etagere packing state, the glyph cache (where each glyph lives in the atlas),
-//! the atlas configuration, and the rendered texture pixels.
-//!
-//! Font identity is the one piece that cannot be stored verbatim: [`fontdb::ID`] is an opaque,
-//! process-specific slotmap key. Instead each font is stored as a stable
-//! `(post_script_name, face_index)` pair, translated through a [`fontdb::Database`] on
-//! [`TextureAtlas::bake`] and resolved back on [`TextureAtlas::from_baked`].
-
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
@@ -22,10 +12,8 @@ const BYTES_PER_PIXEL: u32 = 4;
 
 /// A fully baked atlas: the serializable metadata plus the rendered texture pixels.
 ///
-/// Both fields are serializable, so the whole struct can be persisted with any serde format.
 /// The texture is kept as a separate `Vec<u8>` so callers may store it on its own (e.g. as a
 /// PNG) if they prefer.
-#[derive(Serialize, Deserialize)]
 pub struct BakedAtlas {
     /// Tightly packed `Rgba8Unorm` pixels, `width * height * layers * 4` bytes, laid out
     /// layer-major then row-major.
@@ -115,10 +103,8 @@ fn stable_key(db: &fontdb::Database, id: fontdb::ID) -> Option<StableFontKey> {
 impl TextureAtlas {
     /// Capture the full state of the atlas into a serializable [`BakedAtlas`].
     ///
-    /// Reads the atlas texture back from the GPU (this submits work and blocks until it
-    /// completes) and translates every cached glyph's [`fontdb::ID`] into a stable
-    /// `(post_script_name, face_index)` key via `db`. Glyphs whose font is not present in `db`
-    /// are skipped with a warning.
+    /// This reads the atlas texture back from the GPU (this submits work and blocks until it
+    /// completes). Glyphs whose font is not present in `db` are skipped with a warning log.
     ///
     /// The returned [`BakedAtlas`] can later be passed to [`TextureAtlas::from_baked`] to
     /// reconstruct an equivalent atlas without regenerating any glyphs.
@@ -262,10 +248,9 @@ impl TextureAtlas {
 
     /// Reconstruct an atlas from a [`BakedAtlas`] previously produced by [`TextureAtlas::bake`].
     ///
-    /// Recreates the GPU texture and uploads the saved pixels, restores the etagere packing
-    /// state and rebuilds the glyph cache. Each glyph's stable font key is resolved back to a
-    /// [`fontdb::ID`] via `db`; glyphs whose font is not present in `db` are skipped with a
-    /// warning (their reserved atlas space remains allocated).
+    /// This recreates the GPU texture from saved pixels and rebuilds the glyph cache.
+    /// Glyphs whose font is not present in `db` are skipped with a warning log (their reserved
+    /// atlas space remains allocated).
     pub fn from_baked(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -513,10 +498,18 @@ mod tests {
         // Bake -> serialize -> deserialize -> reload.
         let baked = atlas.bake(&device, &queue, font_system.db()).unwrap();
         assert_eq!(baked.texture_data.len(), 256 * 256 * 4);
-        let json = serde_json::to_vec(&baked).unwrap();
-        let restored_baked: BakedAtlas = serde_json::from_slice(&json).unwrap();
-        let restored =
-            TextureAtlas::from_baked(&device, &queue, font_system.db(), restored_baked).unwrap();
+        let json = serde_json::to_vec(&baked.state).unwrap();
+        let restored_baked: AtlasState = serde_json::from_slice(&json).unwrap();
+        let restored = TextureAtlas::from_baked(
+            &device,
+            &queue,
+            font_system.db(),
+            BakedAtlas {
+                texture_data: baked.texture_data.clone(),
+                state: restored_baked,
+            },
+        )
+        .unwrap();
 
         assert_eq!(restored.atlas_size(), atlas.atlas_size());
         assert_eq!(cache_entries(&restored), cache_entries(&atlas));

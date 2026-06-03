@@ -98,7 +98,7 @@ impl MeshEncoder {
     /// are not rendered; they are collected and surfaced via [`Self::custom_glyphs`]. Pass `None`
     /// to disable custom-glyph detection.
     pub fn set_custom_glyph_font(&mut self, font: Option<CustomGlyphFont>) {
-        self.custom_glyph_font = font.map(|f| f.id());
+        self.custom_glyph_font = font.map(|f| f.id);
     }
 
     /// Custom glyphs detected during the last call to [`Self::encode`].

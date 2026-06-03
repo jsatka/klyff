@@ -189,8 +189,6 @@ impl State {
         atlas.freeze();
 
         let klyff = KlyffState::setup_with_atlas(
-            &device,
-            surface_format,
             (size.width, size.height),
             atlas,
             text_renderer,
