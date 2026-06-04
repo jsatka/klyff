@@ -117,17 +117,17 @@ impl StyledTextBuilder {
     /// The span's `cosmic_text::Attrs::metadata` is set to the new style's index, so glyphs from
     /// this span will surface that metadata value on [`DecodedGlyph::metadata`].
     pub fn push_text(
-        mut self,
+        &mut self,
         content: &str,
         attrs: &cosmic_text::Attrs<'_>,
         style: TextStyle,
-    ) -> Self {
+    ) -> usize {
         let metadata = self.styles.len();
         self.styles.push(style);
         let mut owned = AttrsOwned::new(attrs);
         owned.metadata = metadata;
         self.spans.push((content.to_owned(), owned));
-        self
+        metadata
     }
 
     /// Append a custom glyph placeholder.
@@ -141,7 +141,7 @@ impl StyledTextBuilder {
     ///
     /// `width` and `height` are in the same logical units as the buffer metrics (i.e. before
     /// [`StyledText::scale`] is applied).
-    pub fn push_custom_glyph(mut self, id: u64, width: f32, height: f32) -> Self {
+    pub fn push_custom_glyph(&mut self, id: u64, width: f32, height: f32) {
         let attrs = cosmic_text::Attrs::new()
             .family(cosmic_text::Family::Name(super::CUSTOM_GLYPH_FAMILY))
             .metadata(id as usize)
@@ -152,7 +152,6 @@ impl StyledTextBuilder {
             super::CUSTOM_GLYPH_CHAR.to_string(),
             AttrsOwned::new(&attrs),
         ));
-        self
     }
 
     /// Finalise the buffer (rich-text layout + shape) and return the [`StyledText`].
