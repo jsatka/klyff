@@ -15,7 +15,7 @@ pub(crate) struct VertexDataRasterized {
 pub(crate) struct VertexDataMsdf {
     pub uvw: glam::Vec3,
     pub screen_pos: glam::Vec2,
-    pub em_size: f32,
+    pub font_size_px: f32,
 }
 
 /// Encodes [`Text`] into mesh geometry.
@@ -122,7 +122,7 @@ impl MeshEncoder {
                 offset: 12,
                 shader_location: 1,
             },
-            // em_size
+            // font_size_px
             wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Float32,
                 offset: 20,
@@ -230,10 +230,17 @@ impl MeshEncoder {
                     min: glam::Vec2::MAX,
                     max: glam::Vec2::MIN,
                 };
+                let mut current_metadata_block_metadata: Option<usize> = None;
+                let mut current_metadata_block_start_msdf = start_index_msdf;
+                let mut current_metadata_block_start_rasterized = start_index_rasterized;
+                let mut current_metadata_block_rect = Rect {
+                    min: glam::Vec2::MAX,
+                    max: glam::Vec2::MIN,
+                };
 
                 for layout_run in text.text_buffer.layout_runs() {
                     for glyph in layout_run.glyphs {
-                        let em_size = glyph.font_size * text.scale;
+                        let font_size_px = glyph.font_size * text.scale;
 
                         // Custom glyphs are empty placeholders identified by their font. Record
                         // their layout box for the application to render and skip atlas processing.
@@ -244,15 +251,20 @@ impl MeshEncoder {
                             let width = glyph.w * text.scale;
                             let height =
                                 glyph.line_height_opt.unwrap_or(glyph.font_size) * text.scale;
+                            let descent_offset = height * 0.15;
+
                             self.custom_glyphs.push(CustomGlyph {
                                 id: glyph.metadata as u64,
                                 text_id: text.id,
                                 rect: Rect {
-                                    min: glam::vec2(pen_x, baseline_y - height),
-                                    max: glam::vec2(pen_x + width, baseline_y),
+                                    min: glam::vec2(pen_x, baseline_y - height + descent_offset),
+                                    max: glam::vec2(pen_x + width, baseline_y + descent_offset),
                                 },
-                                em_size,
+                                font_size_px,
                             });
+
+                            // TODO: this skips important processing such as metadata block, text
+                            // rect tight -> hidden bug
                             continue;
                         }
 
@@ -359,15 +371,62 @@ impl MeshEncoder {
                             glyph_index_in_text: glyph_index,
                             total_glyphs_in_text: 0,
                             text_rect: text.region,
-                            em_size,
+                            font_size_px,
                             uvw: (uv, region.layer),
-                            // Temporary value, will be assigned after iteratng through all glyphs of
+                            // Temporary value, will be assigned after iterating through all glyphs of
                             // text.
                             text_rect_tight: Rect {
                                 min: glam::Vec2::ZERO,
                                 max: glam::Vec2::ZERO,
                             },
+                            // Temporary values, will be assigned after iterating through all
+                            // glyphs of attr block.
+                            metadata_block_size: glam::Vec2::ZERO,
+                            offset_in_metadata_block: glam::Vec2::ZERO,
                         };
+
+                        // When metadata changes, finalize the previous attr block
+                        if let Some(curr_metadata) = current_metadata_block_metadata
+                            && curr_metadata != glyph.metadata
+                        {
+                            let block_size =
+                                current_metadata_block_rect.max - current_metadata_block_rect.min;
+
+                            // Backfill metadata_block_size and offset_in_metadata_block for all glyphs in
+                            // the completed block
+                            for g in
+                                &mut self.decoded_glyphs_msdf[current_metadata_block_start_msdf..]
+                            {
+                                g.metadata_block_size = block_size;
+                                g.offset_in_metadata_block =
+                                    g.glyph_rect.min - current_metadata_block_rect.min;
+                            }
+                            for g in &mut self.decoded_glyphs_rasterized
+                                [current_metadata_block_start_rasterized..]
+                            {
+                                g.metadata_block_size = block_size;
+                                g.offset_in_metadata_block =
+                                    g.glyph_rect.min - current_metadata_block_rect.min;
+                            }
+
+                            // Reset for new block
+                            current_metadata_block_start_msdf = self.decoded_glyphs_msdf.len();
+                            current_metadata_block_start_rasterized =
+                                self.decoded_glyphs_rasterized.len();
+                            current_metadata_block_rect = Rect {
+                                min: glam::Vec2::MAX,
+                                max: glam::Vec2::MIN,
+                            };
+                        }
+                        current_metadata_block_metadata = Some(glyph.metadata);
+
+                        // Expand attr block rect to include this glyph
+                        current_metadata_block_rect.min = current_metadata_block_rect
+                            .min
+                            .min(decoded_glyph.glyph_rect.min);
+                        current_metadata_block_rect.max = current_metadata_block_rect
+                            .max
+                            .max(decoded_glyph.glyph_rect.max);
 
                         if is_msdf {
                             self.decoded_glyphs_msdf.push(decoded_glyph);
@@ -379,12 +438,23 @@ impl MeshEncoder {
                     }
                 }
 
-                for glyph in &mut self.decoded_glyphs_msdf[start_index_msdf..].iter_mut() {
+                // Finalize the last attr block for this text
+                let block_size = current_metadata_block_rect.max - current_metadata_block_rect.min;
+                for g in &mut self.decoded_glyphs_msdf[current_metadata_block_start_msdf..] {
+                    g.metadata_block_size = block_size;
+                    g.offset_in_metadata_block = g.glyph_rect.min - current_metadata_block_rect.min;
+                }
+                for g in
+                    &mut self.decoded_glyphs_rasterized[current_metadata_block_start_rasterized..]
+                {
+                    g.metadata_block_size = block_size;
+                    g.offset_in_metadata_block = g.glyph_rect.min - current_metadata_block_rect.min;
+                }
+
+                for glyph in &mut self.decoded_glyphs_msdf[start_index_msdf..] {
                     glyph.text_rect_tight = text_rect_tight;
                 }
-                for glyph in
-                    &mut self.decoded_glyphs_rasterized[start_index_rasterized..].iter_mut()
-                {
+                for glyph in &mut self.decoded_glyphs_rasterized[start_index_rasterized..] {
                     glyph.text_rect_tight = text_rect_tight;
                 }
             }
@@ -412,7 +482,7 @@ impl MeshEncoder {
                     let vertex = VertexDataMsdf {
                         uvw,
                         screen_pos,
-                        em_size: glyph.em_size,
+                        font_size_px: glyph.font_size_px,
                     };
                     self.msdf_vertex_write.extend(bytemuck::bytes_of(&vertex));
                 }

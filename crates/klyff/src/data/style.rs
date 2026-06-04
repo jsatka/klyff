@@ -19,6 +19,62 @@ pub struct TextStyle {
     pub shadow: Shadow,
 }
 
+impl TextStyle {
+    /// Scale effect widths to fit within the MSDF atlas's representable range.
+    ///
+    /// The MSDF atlas can only represent distances in the range `-0.5em` to `0.5em`. If the total
+    /// outward expansion (outer stroke + outer glow) or inward expansion (inner stroke + inner glow)
+    /// exceeds this range for the given `em_size`, effect widths are scaled down proportionally.
+    ///
+    /// # Arguments
+    /// * `em_size` - The em size of the glyph in screen pixels.
+    ///
+    /// # Returns
+    /// A new `TextStyle` with widths scaled to fit within the representable range.
+    pub fn clamped_to_msdf_range(self, em_size: f32) -> Self {
+        let max_expansion = 0.5 * em_size;
+
+        let total_out = self.stroke_out.width + self.glow_out.width;
+        let total_in = self.stroke_in.width + self.glow_in.width;
+
+        let scale_out = if total_out > max_expansion && total_out > 0.0 {
+            max_expansion / total_out
+        } else {
+            1.0
+        };
+
+        let scale_in = if total_in > max_expansion && total_in > 0.0 {
+            max_expansion / total_in
+        } else {
+            1.0
+        };
+
+        Self {
+            color: self.color,
+            stroke_out: Outline {
+                width: self.stroke_out.width * scale_out,
+                ..self.stroke_out
+            },
+            stroke_in: Outline {
+                width: self.stroke_in.width * scale_in,
+                ..self.stroke_in
+            },
+            glow_out: Glow {
+                width: self.glow_out.width * scale_out,
+                ..self.glow_out
+            },
+            glow_in: Glow {
+                width: self.glow_in.width * scale_in,
+                ..self.glow_in
+            },
+            shadow: Shadow {
+                additional_width: self.shadow.additional_width * scale_out,
+                ..self.shadow
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GlyphColoring {
     Solid(Color),
@@ -34,7 +90,7 @@ impl Default for GlyphColoring {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Outline {
     /// The outline's color.
     pub color: GlyphColoring,
@@ -48,8 +104,17 @@ pub struct Outline {
     /// pseudo-sdf is identical.
     pub roundness: f32,
 }
+impl Default for Outline {
+    fn default() -> Self {
+        Self {
+            color: GlyphColoring::Solid(Color::TRANSPARENT),
+            width: 0.0,
+            roundness: 0.0,
+        }
+    }
+}
 
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Glow {
     /// The glow's color.
     pub color: GlyphColoring,
@@ -68,8 +133,18 @@ pub struct Glow {
     /// pseudo-sdf is identical.
     pub roundness: f32,
 }
+impl Default for Glow {
+    fn default() -> Self {
+        Self {
+            color: GlyphColoring::Solid(Color::TRANSPARENT),
+            width: 0.0,
+            spread: 0.0,
+            roundness: 0.0,
+        }
+    }
+}
 
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shadow {
     /// The shadow's color.
     pub color: GlyphColoring,
@@ -89,4 +164,15 @@ pub struct Shadow {
     /// points outside of the glyph body is relevant, since inside the glyph body, the true sdf
     /// pseudo-sdf is identical.
     pub roundness: f32,
+}
+impl Default for Shadow {
+    fn default() -> Self {
+        Self {
+            color: GlyphColoring::Solid(Color::TRANSPARENT),
+            direction: glam::Vec2::ZERO,
+            additional_width: 0.0,
+            spread: 0.0,
+            roundness: 0.0,
+        }
+    }
 }

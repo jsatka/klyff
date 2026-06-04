@@ -11,3 +11,5 @@ pollster.workspace = true
 glam.workspace = true
 log.workspace = true
 env_logger.workspace = true
+image = "0.25"
+bytemuck = { version = "1", features = ["derive"] }

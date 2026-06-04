@@ -20,7 +20,7 @@ pub struct StyledText {
     pub scale: f32,
     pub custom_padding: Option<(usize, usize)>,
     /// Screen-space rectangle used to normalise gradient positions. Vertex positions are mapped
-    /// so that vertexat the the rect's top-left corner is `(0, 0)` and its bottom-right corner is
+    /// so that vertex at the the rect's top-left corner is `(0, 0)` and its bottom-right corner is
     /// `(1, 1)`.
     ///
     /// When `None`, [`StyledText::region`] is used instead. Set this explicitly when multiple
@@ -130,28 +130,6 @@ impl StyledTextBuilder {
         self
     }
 
-    /// Append `content`, reusing an existing style slot if one with the same [`TextStyle`] is
-    /// already present; otherwise behaves like [`StyledTextBuilder::push_text`].
-    pub fn push_text_compact(
-        mut self,
-        content: &str,
-        attrs: &cosmic_text::Attrs<'_>,
-        style: TextStyle,
-    ) -> Self {
-        let metadata = match self.styles.iter().position(|s| *s == style) {
-            Some(idx) => idx,
-            None => {
-                let idx = self.styles.len();
-                self.styles.push(style);
-                idx
-            }
-        };
-        let mut owned = AttrsOwned::new(attrs);
-        owned.metadata = metadata;
-        self.spans.push((content.to_owned(), owned));
-        self
-    }
-
     /// Append a custom glyph placeholder.
     ///
     /// Inserts [`crate::CUSTOM_GLYPH_CHAR`] shaped with the bundled PUA font (load it once with
@@ -189,13 +167,6 @@ impl StyledTextBuilder {
             self.inner.other_style = self.styles[1..].to_vec();
         }
 
-        // Atlas padding must cover the largest outer extent across all styles in the text.
-        self.inner.custom_padding = self
-            .styles
-            .iter()
-            .filter_map(style_padding)
-            .max_by_key(|(x, _)| *x);
-
         let owned_default = AttrsOwned::new(default_attrs);
         let spans = self.spans.iter().map(|(s, a)| (s.as_str(), a.as_attrs()));
         self.inner.buf.set_rich_text(
@@ -206,6 +177,26 @@ impl StyledTextBuilder {
             None,
         );
         self.inner.buf.shape_until_scroll(font_system, false);
+
+        // Find the minimum font size across all laid-out glyphs. Effects are specified in screen
+        // pixels, so smaller fonts need proportionally more atlas padding to cover the same
+        // screen-space extent.
+        let min_font_size = self
+            .inner
+            .buf
+            .layout_runs()
+            .flat_map(|run| run.glyphs.iter().map(|g| g.font_size))
+            .reduce(f32::min)
+            .unwrap_or(crate::atlas::DEFAULT_PPEM);
+
+        // Atlas padding must cover the largest outer extent across all styles, scaled by the
+        // ratio of atlas ppem to minimum font size.
+        self.inner.custom_padding = self
+            .styles
+            .iter()
+            .filter_map(|s| style_padding(s, min_font_size))
+            .max_by_key(|(x, _)| *x);
+
         self.inner
     }
 }
@@ -213,15 +204,20 @@ impl StyledTextBuilder {
 /// Compute the atlas padding (in texels) required to render all outer effects in `style`.
 ///
 /// Outer effects (stroke_out, glow_out, shadow) extend beyond the glyph boundary, so the
-/// MSDF atlas needs enough border to encode those distances. The conversion assumes
-/// font_size ≈ atlas ppem, giving padding_texels ≈ outer_extent_screen_pixels. When the
-/// calculated value does not exceed the atlas default, `None` is returned so the atlas uses
-/// its own default.
-fn style_padding(style: &TextStyle) -> Option<(usize, usize)> {
-    let needed = f32::max(
+/// MSDF atlas needs enough border to encode those distances. The `min_font_size` is the
+/// smallest font size in the text; when it is smaller than the atlas ppem, we need
+/// proportionally more padding texels to cover the same screen-pixel extent.
+fn style_padding(style: &TextStyle, min_font_size: f32) -> Option<(usize, usize)> {
+    let outer_extent_px = f32::max(
         style.stroke_out.width + style.glow_out.width,
         style.shadow.additional_width,
-    )
-    .ceil() as usize;
+    );
+    // Scale padding by ppem / min_font_size so that smaller fonts get more padding.
+    // At render time, padding is converted back to screen pixels via:
+    //   expand = padding / ppem * font_size
+    // For this to equal outer_extent_px, we need:
+    //   padding = outer_extent_px * ppem / font_size
+    let ppem = crate::atlas::DEFAULT_PPEM;
+    let needed = (outer_extent_px * ppem / min_font_size).ceil() as usize;
     (needed > crate::atlas::DEFAULT_PADDING).then_some((needed, needed))
 }

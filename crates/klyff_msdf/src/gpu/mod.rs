@@ -39,7 +39,7 @@ struct Vertex {
     bound_pos: [f32; 2],
     seg_from: u32,
     seg_to: u32,
-    em_size: f32,
+    units_per_em: f32,
 }
 
 #[derive(Default)]
@@ -162,7 +162,7 @@ impl MtsdfGpuWriter {
         profiling::scope!("GpuMsdfWriter::add_glyph");
         let segs = outline.segments();
         let soa = outline.soa();
-        let em_size = outline.em_size_raw();
+        let units_per_em = outline.units_per_em_raw();
         let bound = outline.bound_raw();
 
         let seg_from = self.segments.len() as u32;
@@ -200,7 +200,7 @@ impl MtsdfGpuWriter {
             bound_pos: [bx(uv_x), by(uv_y)],
             seg_from,
             seg_to,
-            em_size,
+            units_per_em,
         };
 
         let layer = region.layer as usize;

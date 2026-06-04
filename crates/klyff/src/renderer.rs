@@ -7,7 +7,7 @@ use crate::{
 /// A single MSDF sub-pass — the material encoder that feeds the shared pipeline.
 struct MsdfPass {
     encoder: MaterialEncoder,
-    material_builder: fn(&TextStyle, &DecodedGlyph, Rect) -> GlyphMaterial,
+    material_builder: fn(&TextStyle, &DecodedGlyph, Option<Rect>) -> GlyphMaterial,
 }
 
 struct MsdfMultiPass {
@@ -87,7 +87,7 @@ impl TextRenderer {
         let msdf_pipeline = MsdfTextPipeline::new(device, surface_format);
 
         let make_pass =
-            |builder: fn(&TextStyle, &DecodedGlyph, Rect) -> GlyphMaterial| -> MsdfPass {
+            |builder: fn(&TextStyle, &DecodedGlyph, Option<Rect>) -> GlyphMaterial| -> MsdfPass {
                 MsdfPass {
                     encoder: MaterialEncoder::new(device),
                     material_builder: builder,
@@ -186,9 +186,8 @@ impl TextRenderer {
                     .map(|st| *st.style_at(glyph.metadata))
                     .unwrap_or(fallback_style);
                 per_glyph_styling(&glyph, &mut style);
-                let gradient_region = st
-                    .and_then(|st| st.gradient_region)
-                    .unwrap_or(glyph.text_rect_tight);
+                let style = style.clamped_to_msdf_range(glyph.font_size_px);
+                let gradient_region = st.and_then(|st| st.gradient_region);
                 builder(&style, &glyph, gradient_region)
             });
         });
@@ -293,15 +292,20 @@ impl TextRenderer {
     }
 }
 
-// Width of the AA transition at a hard edge, in screen-space distance units (pixels).
+// Width of the AA transition at a hard edge, in screen pixels.
 const AA: f32 = 1.0;
 
-// Fill pass: glyph body with AA edge.
-fn material_fill(style: &TextStyle, glyph: &DecodedGlyph, gradient_region: Rect) -> GlyphMaterial {
-    let em = glyph.em_size.max(1.0);
+// Large distance that covers the entire glyph interior.
+const LARGE_DIST: f32 = 10000.0;
+
+fn material_fill(
+    style: &TextStyle,
+    _glyph: &DecodedGlyph,
+    gradient_region: Option<Rect>,
+) -> GlyphMaterial {
     GlyphMaterial {
-        render_dist_range: (-AA, em),
-        max_alpha_dist_range: (0.0, em),
+        render_dist_range: (-AA, LARGE_DIST),
+        max_alpha_dist_range: (0.0, LARGE_DIST),
         color: style.color,
         offset: glam::Vec2::ZERO,
         gradient_region,
@@ -309,9 +313,9 @@ fn material_fill(style: &TextStyle, glyph: &DecodedGlyph, gradient_region: Rect)
     }
 }
 
-fn aa_max_alpha_range(from: f32, to: f32) -> (f32, f32) {
-    if to - from > AA * 2.0 {
-        (from + AA, to - AA)
+fn aa_max_alpha_range(from: f32, to: f32, aa: f32) -> (f32, f32) {
+    if to - from > aa * 2.0 {
+        (from + aa, to - aa)
     } else {
         (from + (to - from) * 0.25, from + (to - from) * 0.75)
     }
@@ -320,12 +324,12 @@ fn aa_max_alpha_range(from: f32, to: f32) -> (f32, f32) {
 fn material_stroke_in(
     style: &TextStyle,
     _glyph: &DecodedGlyph,
-    gradient_region: Rect,
+    gradient_region: Option<Rect>,
 ) -> GlyphMaterial {
     let w = style.stroke_in.width;
     GlyphMaterial {
         render_dist_range: (-AA, w - AA),
-        max_alpha_dist_range: aa_max_alpha_range(-AA, w - AA),
+        max_alpha_dist_range: aa_max_alpha_range(-AA, w - AA, AA),
         color: style.stroke_in.color,
         offset: glam::Vec2::ZERO,
         gradient_region,
@@ -336,12 +340,12 @@ fn material_stroke_in(
 fn material_stroke_out(
     style: &TextStyle,
     _glyph: &DecodedGlyph,
-    gradient_region: Rect,
+    gradient_region: Option<Rect>,
 ) -> GlyphMaterial {
     let w = style.stroke_out.width;
     GlyphMaterial {
-        render_dist_range: (-w, 0.0),
-        max_alpha_dist_range: aa_max_alpha_range(-w, 0.0),
+        render_dist_range: (-w, AA),
+        max_alpha_dist_range: aa_max_alpha_range(-w, AA, AA),
         color: style.stroke_out.color,
         offset: glam::Vec2::ZERO,
         gradient_region,
@@ -352,7 +356,7 @@ fn material_stroke_out(
 fn material_glow_in(
     style: &TextStyle,
     _glyph: &DecodedGlyph,
-    gradient_region: Rect,
+    gradient_region: Option<Rect>,
 ) -> GlyphMaterial {
     let s = style.glow_in.width;
     let p = style.glow_in.spread;
@@ -372,7 +376,7 @@ fn material_glow_in(
 fn material_glow_out(
     style: &TextStyle,
     _glyph: &DecodedGlyph,
-    gradient_region: Rect,
+    gradient_region: Option<Rect>,
 ) -> GlyphMaterial {
     let s = style.glow_out.width;
     let p = style.glow_out.spread;
@@ -391,17 +395,14 @@ fn material_glow_out(
 
 fn material_shadow(
     style: &TextStyle,
-    glyph: &DecodedGlyph,
-    gradient_region: Rect,
+    _glyph: &DecodedGlyph,
+    gradient_region: Option<Rect>,
 ) -> GlyphMaterial {
     let s = style.shadow.additional_width;
     let p = style.shadow.spread;
-    // Extend max-alpha all the way through the glyph interior so the shadow is a
-    // solid silhouette, not a hollow ring around the offset glyph edge.
-    let em = glyph.em_size.max(1.0);
     GlyphMaterial {
-        render_dist_range: (-s, em),
-        max_alpha_dist_range: ((-s * p).max((-s + AA).min(0.0)), em),
+        render_dist_range: (-s, LARGE_DIST),
+        max_alpha_dist_range: (-s * p + AA, LARGE_DIST),
         color: style.shadow.color,
         offset: style.shadow.direction,
         gradient_region,

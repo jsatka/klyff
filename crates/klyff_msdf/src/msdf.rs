@@ -93,7 +93,7 @@ pub(crate) fn compute_msdf(
     pos: Vec2,
     soa: &SegmentSoa,
     segs: &[Segment],
-    em_size: f32,
+    units_per_em: f32,
 ) -> [f32; 3] {
     let best_seg = find_closest_seg(pos, soa);
     let mut result = [0.; 3];
@@ -106,9 +106,9 @@ pub(crate) fn compute_msdf(
     }
 
     [
-        norm_dist(result[0], em_size),
-        norm_dist(result[1], em_size),
-        norm_dist(result[2], em_size),
+        norm_dist(result[0], units_per_em),
+        norm_dist(result[1], units_per_em),
+        norm_dist(result[2], units_per_em),
     ]
 }
 
@@ -120,7 +120,7 @@ pub(crate) fn compute_mtsdf(
     pos: Vec2,
     soa: &SegmentSoa,
     segs: &[Segment],
-    em_size: f32,
+    units_per_em: f32,
 ) -> [u8; 4] {
     let best_seg = find_closest_seg(pos, soa);
     let mut result = [0.; 3];
@@ -155,10 +155,10 @@ pub(crate) fn compute_mtsdf(
     }
 
     [
-        (norm_dist(result[0], em_size) * 255.) as u8,
-        (norm_dist(result[1], em_size) * 255.) as u8,
-        (norm_dist(result[2], em_size) * 255.) as u8,
-        (norm_dist(closest_distance, em_size) * 255.) as u8,
+        (norm_dist(result[0], units_per_em) * 255.) as u8,
+        (norm_dist(result[1], units_per_em) * 255.) as u8,
+        (norm_dist(result[2], units_per_em) * 255.) as u8,
+        (norm_dist(closest_distance, units_per_em) * 255.) as u8,
     ]
 }
 
@@ -169,6 +169,6 @@ pub fn median(r: u8, g: u8, b: u8) -> u8 {
 }
 
 #[inline]
-fn norm_dist(dist: f32, em_size: f32) -> f32 {
-    (dist / (em_size * 0.25) + 0.5).clamp(0., 1.)
+fn norm_dist(dist: f32, units_per_em: f32) -> f32 {
+    (dist / units_per_em + 0.5).clamp(0., 1.)
 }

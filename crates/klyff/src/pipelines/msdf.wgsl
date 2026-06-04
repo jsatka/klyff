@@ -2,7 +2,7 @@ struct VertexInput {
     // Mesh-encoder buffer (slot 0)
     @location(0) uvw: vec3f,
     @location(1) screen_pos: vec2f,
-    @location(2) em_size: f32,
+    @location(2) font_size_px: f32,
     // Material-encoder buffer (slot 1)
     @location(3) material_index: u32,
     @location(4) gradient_uv: vec2f,
@@ -11,7 +11,7 @@ struct VertexInput {
 struct VertexOutput {
     @builtin(position) @invariant clip_position: vec4f,
     @location(0) uvw: vec3f,
-    @location(1) @interpolate(flat) em_size: f32,
+    @location(1) @interpolate(flat) font_size_px: f32,
     @location(2) @interpolate(flat) material_index: u32,
     @location(3) gradient_uv: vec2f,
 }
@@ -43,7 +43,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     let ndc = (pos / uniforms.screen_size) * 2.0 - 1.0;
     out.clip_position = vec4f(ndc.x, -ndc.y, 0.0, 1.0);
     out.uvw = in.uvw;
-    out.em_size = in.em_size;
+    out.font_size_px = in.font_size_px;
     out.material_index = in.material_index;
     out.gradient_uv = in.gradient_uv;
     return out;
@@ -57,21 +57,20 @@ fn sample_atlas(uvw: vec3f) -> vec4f {
     return textureSample(atlas, atlas_sampler, uvw.xy, i32(uvw.z));
 }
 
-// Convert sampled color (0-1) to sdf distance.
-fn color_to_dist(color: f32, em_size: f32) -> f32 {
-    return (color - 0.5) * (em_size * 0.25);
+// Convert sampled color (0-1) to signed distance in screen pixels.
+fn color_to_dist(color: f32, font_size_px: f32) -> f32 {
+    return (color - 0.5) * font_size_px;
 }
 
 // Alpha for a fragment at signed screen-space distance `dist`.
 //
 //   render_dist_range [rlo, rhi]:
-//     The material is non-zero only within this range.
+//     The material is non-zero only within this range (in screen pixels).
 //
 //   max_alpha_dist_range [mlo, mhi]:
 //     Within [mlo, mhi] the alpha reaches its maximum value (1.0).
 //     Between rlo→mlo and mhi→rhi the alpha fades linearly to zero.
-//
-fn msdf_coverage(dist: f32, material: Material, em_size: f32) -> f32 {
+fn msdf_coverage(dist: f32, material: Material) -> f32 {
     let rlo = material.render_dist_range.x;
     let rhi = material.render_dist_range.y;
     let mlo = material.max_alpha_dist_range.x;
@@ -96,8 +95,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 
     let s = sample_atlas(in.uvw);
     let msdf = mix(median(s.r, s.g, s.b), s.a, material.roundness);
-    let dist = color_to_dist(msdf, in.em_size);
-    let alpha = msdf_coverage(dist, material, in.em_size);
+    let dist = color_to_dist(msdf, in.font_size_px);
+    let alpha = msdf_coverage(dist, material);
     var col = material_color(material, in.gradient_uv);
     col.a = col.a * alpha;
     return col;

@@ -2,6 +2,7 @@
 //! This file contains mostly boilerplate winit & wgpu code. See [`text::KlyffState`] for the
 //! relevant klyff-related code, demonstrating the typical setup/update/render pattern.
 
+mod custom_glyph;
 mod text;
 
 use std::sync::Arc;
@@ -123,7 +124,7 @@ impl State {
         };
         surface.configure(&device, &surface_config);
 
-        let klyff = KlyffState::setup(&device, surface_format, (size.width, size.height));
+        let klyff = KlyffState::setup(&device, &queue, surface_format, (size.width, size.height));
 
         Self {
             window,

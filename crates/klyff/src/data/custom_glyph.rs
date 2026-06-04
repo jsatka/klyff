@@ -42,8 +42,8 @@ pub struct CustomGlyph {
     /// the baseline and it extends upward by the requested `height`, spanning the requested
     /// `width` horizontally (both multiplied by the text's scale).
     pub rect: Rect,
-    /// The glyph's em size in screen-space pixels (`width * scale`).
-    pub em_size: f32,
+    /// The glyph's font size in screen-space pixels (`font_size * scale`).
+    pub font_size_px: f32,
 }
 
 /// Load the bundled PUA font into `font_system` and return a handle identifying it.

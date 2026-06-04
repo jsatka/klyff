@@ -17,7 +17,7 @@ struct VertexInput {
     @location(1) bound_pos: vec2<f32>,
     @location(2) seg_from: u32,
     @location(3) seg_to: u32,
-    @location(4) em_size: f32,
+    @location(4) units_per_em: f32,
 }
 
 struct VertexOutput {
@@ -25,7 +25,7 @@ struct VertexOutput {
     @location(0) bound_pos: vec2<f32>,
     @location(1) @interpolate(flat) seg_from: u32,
     @location(2) @interpolate(flat) seg_to: u32,
-    @location(3) @interpolate(flat) em_size: f32,
+    @location(3) @interpolate(flat) units_per_em: f32,
 }
 
 @vertex
@@ -35,7 +35,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.bound_pos = in.bound_pos;
     out.seg_from = in.seg_from;
     out.seg_to = in.seg_to;
-    out.em_size = in.em_size;
+    out.units_per_em = in.units_per_em;
     return out;
 }
 
@@ -264,8 +264,8 @@ fn pseudo_signed_dist_seg(pos: vec2<f32>, pa: vec2<f32>, pm: vec2<f32>, pb: vec2
     return min_dist;
 }
 
-fn norm_dist(dist: f32, em_size: f32) -> f32 {
-    return clamp(dist / (em_size * 0.25) + 0.5, 0.0, 1.0);
+fn norm_dist(dist: f32, units_per_em: f32) -> f32 {
+    return clamp(dist / units_per_em + 0.5, 0.0, 1.0);
 }
 
 // Compute the unclamped MTSDF at `pos`. RGB are pseudo distances, A is the
@@ -318,7 +318,7 @@ fn mtsdf_at(pos: vec2<f32>, seg_from: u32, seg_to: u32) -> vec4<f32> {
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let pos = in.bound_pos;
-    let em = in.em_size;
+    let em = in.units_per_em;
 
     let raw = mtsdf_at(pos, in.seg_from, in.seg_to);
     let rgb = vec3<f32>(

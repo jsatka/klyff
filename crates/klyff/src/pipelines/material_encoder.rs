@@ -20,12 +20,25 @@ pub(crate) struct MaterialVertexAttribs {
 ///
 /// Data is packed such that multiple glyphs with the same [`GlyphMaterial`] share
 /// the same memory in GPU.
+///
+/// # Distance units
+///
+/// All distance fields (`render_dist_range`, `max_alpha_dist_range`) are specified in
+/// **screen pixels**. Positive values extend outward from the glyph edge, negative values
+/// extend inward. For example:
+/// - A 3px outer stroke uses `render_dist_range: (-3.0, 0.0)`
+/// - A 2px inner stroke uses `render_dist_range: (0.0, 2.0)`
+/// - A 5px outer glow fading from the edge uses `render_dist_range: (-5.0, 0.0)`
+///
+/// The encoder automatically converts these to the internal SDF scale based on the glyph's
+/// `em_size` and atlas resolution.
 #[derive(Clone, Copy, PartialEq)]
 pub struct GlyphMaterial {
-    /// SDF distance range over which the pass renders. Outside this range, alpha is zero.
+    /// SDF distance range (in screen pixels) over which the pass renders.
+    /// Outside this range, alpha is zero. Positive = outside glyph, negative = inside.
     pub render_dist_range: (f32, f32),
-    /// SDF distance range over which alpha reaches 1.0. Used for glows / shadows that have a
-    /// solid-inside portion.
+    /// SDF distance range (in screen pixels) over which alpha reaches 1.0.
+    /// Used for glows/shadows that have a solid-inside portion.
     pub max_alpha_dist_range: (f32, f32),
     pub color: GlyphColoring,
     /// Offset amount compared to the base position. Useful for effects like shadows.
@@ -33,7 +46,10 @@ pub struct GlyphMaterial {
     /// Screen-space rectangle used to normalise gradient positions. Vertex positions are mapped
     /// so that vertex at the rect's top-left corner is `(0, 0)` and its bottom-right corner is
     /// `(1, 1)`.
-    pub gradient_region: Rect,
+    ///
+    /// When `None`, gradient UV is computed from the glyph's `offset_in_metadata_block` and
+    /// `metadata_block_size`.
+    pub gradient_region: Option<Rect>,
     /// Roundness of the shape when extruded.
     ///
     /// Implemented as blend factor between pseudo-sdf and true sdf. At 0, the pseudo-sdf is used
@@ -223,15 +239,21 @@ impl MaterialEncoder {
                 }
             };
             let rect = decoded_glyph.glyph_rect;
-            let region = glyph_material.gradient_region;
-            let size = region.max - region.min;
-            for corner in [
-                glam::vec2(rect.min.x, rect.min.y),
-                glam::vec2(rect.min.x, rect.max.y),
-                glam::vec2(rect.max.x, rect.min.y),
-                glam::vec2(rect.max.x, rect.max.y),
+            let glyph_size = rect.max - rect.min;
+            for corner_offset in [
+                glam::vec2(0.0, 0.0),
+                glam::vec2(0.0, glyph_size.y),
+                glam::vec2(glyph_size.x, 0.0),
+                glam::vec2(glyph_size.x, glyph_size.y),
             ] {
-                let gradient_uv = (corner - region.min) / size;
+                let gradient_uv = if let Some(region) = glyph_material.gradient_region {
+                    let corner = rect.min + corner_offset;
+                    let size = region.max - region.min;
+                    (corner - region.min) / size
+                } else {
+                    (decoded_glyph.offset_in_metadata_block + corner_offset)
+                        / decoded_glyph.metadata_block_size
+                };
                 self.material_vertex_write
                     .extend(bytemuck::bytes_of(&MaterialVertexAttribs {
                         material_index: index,

@@ -12,12 +12,15 @@ use klyff::{
     fontdb,
 };
 
+use crate::custom_glyph::{self, SpriteInstance, SpritePipeline};
+
 /// Holds all klyff-related state: renderer, atlas, font system, and text.
 pub struct KlyffState {
     pub text_renderer: TextRenderer,
     pub atlas: TextureAtlas,
     pub font_system: FontSystem,
     pub text: StyledText,
+    pub custom_glyph_pipeline: SpritePipeline,
 }
 
 impl KlyffState {
@@ -29,20 +32,25 @@ impl KlyffState {
     /// - Builds the initial text layout
     pub fn setup(
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         surface_format: wgpu::TextureFormat,
         size: (u32, u32),
     ) -> Self {
-        let text_renderer = TextRenderer::with_styling(Features::all(), device, surface_format);
+        let mut text_renderer = TextRenderer::with_styling(Features::all(), device, surface_format);
         let atlas = TextureAtlas::new(device, TextureAtlasDescriptor::default());
 
-        let mut font_system = Self::make_font_system();
+        let (mut font_system, custom_glyph_font) = Self::make_font_system();
         let text = Self::build_text(&mut font_system, size.0 as f32, size.1 as f32);
+        text_renderer.set_custom_glyph_font(Some(custom_glyph_font));
+
+        let custom_glyph_pipeline = SpritePipeline::new(device, queue, surface_format);
 
         Self {
             text_renderer,
             atlas,
             font_system,
             text,
+            custom_glyph_pipeline,
         }
     }
 
@@ -61,7 +69,7 @@ impl KlyffState {
         encoder: &mut wgpu::CommandEncoder,
         viewport_size: (u32, u32),
     ) {
-        self.text_renderer.prepare_with_glyph_transform(
+        self.text_renderer.prepare(
             EncoderContext {
                 atlas: &mut self.atlas,
                 device,
@@ -71,73 +79,189 @@ impl KlyffState {
             },
             viewport_size,
             std::slice::from_ref(&self.text),
-            |glyph, positions| {
-                let dy = (glyph.glyph_index_in_text as f32 / 5.0).sin() * 100.0;
-                for pos in positions {
-                    *pos += glam::vec2(0.0, dy);
-                }
-            },
-            |glyph, style| {
-                let dc = (glyph.glyph_index_in_text as f32 / 10.0).cos() * 0.5 + 0.5;
-                style.color = GlyphColoring::Solid(Color::from_rgba(dc, dc, dc, 1.0));
-            },
+            // |glyph, positions| {
+            //     let dy = (glyph.glyph_index_in_text as f32 / 5.0).sin() * 100.0;
+            //     for pos in positions {
+            //         *pos += glam::vec2(0.0, dy);
+            //     }
+            // },
+            // |glyph, style| {
+            //     let dc = (glyph.glyph_index_in_text as f32 / 10.0).cos() * 0.5 + 0.5;
+            //     style.color = GlyphColoring::Solid(Color::from_rgba(dc, dc, dc, 1.0));
+            // },
+        );
+
+        self.custom_glyph_pipeline.prepare(
+            queue,
+            viewport_size,
+            self.text_renderer
+                .custom_glyphs()
+                .iter()
+                .map(|g| SpriteInstance {
+                    sprite: match g.id {
+                        0 => custom_glyph::Sprite::A,
+                        1 => custom_glyph::Sprite::B,
+                        2 => custom_glyph::Sprite::X,
+                        3 => custom_glyph::Sprite::Y,
+                        _ => custom_glyph::Sprite::A,
+                    },
+                    rect: g.rect,
+                }),
         );
     }
 
     /// Render text. Call this during the render pass.
     pub fn render<'pass>(&'pass self, pass: &mut wgpu::RenderPass<'pass>) {
         self.text_renderer.render(pass, &self.atlas);
+        self.custom_glyph_pipeline.render(pass);
     }
 
-    fn make_font_system() -> FontSystem {
+    fn make_font_system() -> (FontSystem, klyff::CustomGlyphFont) {
         let mut db = fontdb::Database::new();
         db.load_font_data(include_bytes!("../../../fonts/OpenSans-Regular.ttf").to_vec());
         db.load_font_data(include_bytes!("../../../fonts/Allkin-Regular.ttf").to_vec());
         db.load_font_data(include_bytes!("../../../fonts/NotoColorEmoji.ttf").to_vec());
-        FontSystem::new_with_locale_and_db("en-US".to_string(), db)
+        let mut sys = FontSystem::new_with_locale_and_db("en-US".to_string(), db);
+        let custom_glyph_font = klyff::setup_custom_glyph_font(&mut sys);
+        (sys, custom_glyph_font)
     }
 
     fn build_text(font_system: &mut FontSystem, width: f32, height: f32) -> StyledText {
-        let default_attrs = Attrs::new().family(Family::Name("Open Sans"));
         let region = Rect::from_xywh(40.0, 40.0, width - 80.0, height - 80.0);
-        let style = TextStyle {
-            color: GlyphColoring::Solid(Color::WHITE),
-            stroke_out: Outline {
-                color: GlyphColoring::Gradient {
-                    primary: Color::from_rgb(0.9, 0.1, 0.1),
-                    secondary: Color::from_rgb(0.0, 1.0, 1.0),
-                    direction: glam::vec2(0.0, 1.0),
+        let default_attrs = Attrs::new().family(Family::Name("Open Sans"));
+
+        let lime = Color::from_hex(0xA5D62D);
+        let yellow = Color::from_hex(0xD6C967);
+        let rose = Color::from_hex(0xFD6D84);
+        let orang = Color::from_hex(0xFF5824);
+        let ourple = Color::from_hex(0xA72DD6);
+        let gray = Color::from_hex(0x000000);
+        StyledTextBuilder::new(region, font_system, Metrics::new(36.0, 50.0))
+            .push_text(
+                "Klyff text rendering\n\nIncludes support for:\n- Colored glyphs such as emojis: 🙂👻🔥\n- Custom glyphs: ",
+                &default_attrs,
+                TextStyle::default(),
+            )
+            .push_custom_glyph(0, 36.0, 36.0)
+            .push_custom_glyph(1, 36.0, 36.0)
+            .push_custom_glyph(2, 36.0, 36.0)
+            .push_custom_glyph(3, 36.0, 36.0)
+            .push_text(
+                "\n- And text effects: ",
+                &default_attrs,
+                TextStyle::default(),
+            )
+            .push_text(
+                "color",
+                &default_attrs,
+                TextStyle {
+                    color: GlyphColoring::Solid(lime),
+                    ..Default::default()
                 },
-                width: 3.0,
-                roundness: 0.5,
-            },
-            stroke_in: Outline {
-                color: GlyphColoring::Solid(Color::from_rgb(0.1, 0.05, 0.0)),
-                width: 1.0,
-                roundness: 0.5,
-            },
-            glow_out: Glow {
-                color: GlyphColoring::Solid(Color::from_rgba(0.0, 0.8, 1.0, 0.6)),
-                width: 3.0,
-                spread: 0.0,
-                roundness: 0.5,
-            },
-            glow_in: Glow {
-                color: GlyphColoring::Solid(Color::from_rgba(0.0, 0.8, 0.0, 0.6)),
-                width: 3.0,
-                spread: 0.0,
-                roundness: 0.5,
-            },
-            shadow: Shadow {
-                color: GlyphColoring::Solid(Color::from_rgba(0.0, 0.0, 0.0, 0.5)),
-                direction: glam::vec2(3.0, 3.0),
-                additional_width: 0.0,
-                spread: 0.0,
-                roundness: 0.5,
-            },
-        };
-        StyledTextBuilder::new(region, font_system, Metrics::new(72.0, 90.0))
-            .push_text("klyff text rendering 💁👌🎍😍 ", &default_attrs, style)
+            )
+            .push_text(", ", &default_attrs, TextStyle::default())
+            .push_text(
+                "gradient",
+                &default_attrs,
+                TextStyle {
+                    color: GlyphColoring::Gradient {
+                        primary: yellow,
+                        secondary: ourple,
+                        direction: glam::Vec2::Y,
+                    },
+                    ..Default::default()
+                },
+            )
+            .push_text(", ", &default_attrs, TextStyle::default())
+            .push_text(
+                "outline",
+                &default_attrs,
+                TextStyle {
+                    stroke_out: Outline {
+                        color: GlyphColoring::Solid(rose),
+                        width: 3.0,
+                        roundness: 0.0,
+                    },
+                    ..Default::default()
+                },
+            )
+            .push_text(", ", &default_attrs, TextStyle::default())
+            .push_text(
+                "glow",
+                &default_attrs,
+                TextStyle {
+                    glow_out: Glow {
+                        color: GlyphColoring::Solid(orang),
+                        width: 6.0,
+                        spread: 0.0,
+                        roundness: 1.0,
+                    },
+                    ..Default::default()
+                },
+            )
+            .push_text(", ", &default_attrs, TextStyle::default())
+            .push_text(
+                "shadow",
+                &default_attrs,
+                TextStyle {
+                    shadow: Shadow {
+                        color: GlyphColoring::Solid(gray),
+                        direction: glam::vec2(3.0, 3.0),
+                        additional_width: 2.0,
+                        spread: 0.0,
+                        roundness: 0.0,
+                    },
+                    ..Default::default()
+                },
+            )
+            .push_text(", or ", &default_attrs, TextStyle::default())
+            .push_text(
+                "combinations",
+                &default_attrs,
+                TextStyle {
+                    color: GlyphColoring::Solid(Color::WHITE),
+                    stroke_out: Outline {
+                        color: GlyphColoring::Gradient {
+                            primary: Color::from_rgb(0.9, 0.1, 0.1),
+                            secondary: Color::from_rgb(0.0, 1.0, 1.0),
+                            direction: glam::vec2(0.0, 1.0),
+                        },
+                        width: 3.0,
+                        roundness: 0.5,
+                    },
+                    stroke_in: Outline {
+                        color: GlyphColoring::Solid(Color::from_rgb(0.1, 0.05, 0.0)),
+                        width: 2.0,
+                        roundness: 0.5,
+                    },
+                    glow_out: Glow {
+                        color: GlyphColoring::Solid(Color::from_rgba(0.0, 0.8, 1.0, 0.6)),
+                        width: 3.0,
+                        spread: 0.0,
+                        roundness: 0.0,
+                    },
+                    glow_in: Glow {
+                        color: GlyphColoring::Solid(Color::from_rgba(0.0, 0.8, 0.0, 0.6)),
+                        width: 3.0,
+                        spread: 0.0,
+                        roundness: 0.5,
+                    },
+                    shadow: Shadow {
+                        color: GlyphColoring::Solid(Color::from_rgba(0.0, 0.0, 0.0, 0.5)),
+                        direction: glam::vec2(3.0, 3.0),
+                        additional_width: 0.0,
+                        spread: 0.0,
+                        roundness: 0.5,
+                    },
+                },
+            )
+            .push_text(
+                " of them.\n",
+                &default_attrs,
+                TextStyle {
+                    ..Default::default()
+                },
+            )
             .finish(font_system, &default_attrs)
     }
 }

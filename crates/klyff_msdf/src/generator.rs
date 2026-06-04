@@ -93,11 +93,11 @@ impl MsdfGenerator {
         profiling::scope!("MsdfGenerator::read_glyph");
         self.cached_segment_vec.clear();
 
-        let em_size = provider.length_per_em();
+        let units_per_em = provider.length_per_em();
 
         let mut collector = SegmentCollector::new(
             &mut self.cached_segment_vec,
-            em_size * self.segment_deviation_threshold,
+            units_per_em * self.segment_deviation_threshold,
         );
         let bound = provider.collect_outline(&mut collector)?;
         if self.cached_segment_vec.is_empty() {
@@ -116,7 +116,7 @@ impl MsdfGenerator {
             generator: self,
             width: bound_size.x,
             height: bound_size.y,
-            em_size,
+            units_per_em,
             closest_non_intesecting_dist,
             bound,
         })
@@ -129,7 +129,7 @@ impl MsdfGenerator {
 /// generator again until this instance is dropped.
 pub struct GlyphOutline<'a> {
     generator: &'a mut MsdfGenerator,
-    em_size: f32,
+    units_per_em: f32,
     height: f32,
     width: f32,
     closest_non_intesecting_dist: f32,
@@ -145,8 +145,8 @@ impl<'a> GlyphOutline<'a> {
         &self.generator.cached_soa
     }
 
-    pub(crate) fn em_size_raw(&self) -> f32 {
-        self.em_size
+    pub(crate) fn units_per_em_raw(&self) -> f32 {
+        self.units_per_em
     }
 
     pub(crate) fn bound_raw(&self) -> Aabb {
@@ -186,28 +186,28 @@ impl AtlasRegionSize {
 impl<'a> GlyphOutline<'a> {
     /// Width of the glyph bounding box, in em.
     pub fn width_em(&self) -> f32 {
-        self.width / self.em_size
+        self.width / self.units_per_em
     }
 
     /// Height of the glyph bounding box, in em.
     pub fn height_em(&self) -> f32 {
-        self.height / self.em_size
+        self.height / self.units_per_em
     }
 
     /// X coordinate of the left edge of the glyph bounding box, in em, relative to the pen origin.
     pub fn min_x_em(&self) -> f32 {
-        self.bound.min.x / self.em_size
+        self.bound.min.x / self.units_per_em
     }
 
     /// Y coordinate of the bottom edge of the glyph bounding box, in em, relative to the baseline.
     /// Positive is above baseline, negative is below.
     pub fn min_y_em(&self) -> f32 {
-        self.bound.min.y / self.em_size
+        self.bound.min.y / self.units_per_em
     }
 
     /// Length in font unit corresponding to 1em.
     pub fn font_unit_length_per_em(&self) -> f32 {
-        self.em_size
+        self.units_per_em
     }
 
     /// Closest distance between two segments of the glyph that don't intersect, in em.
@@ -215,7 +215,7 @@ impl<'a> GlyphOutline<'a> {
     /// You may decide to allocate a larger region to a glyph if this distance is small,
     /// since a smaller distance indicates finer details.
     pub fn closest_non_intesecting_dist_em(&self) -> f32 {
-        self.closest_non_intesecting_dist / self.em_size
+        self.closest_non_intesecting_dist / self.units_per_em
     }
 
     /// Generate MSDF for the glyph.
@@ -249,7 +249,7 @@ impl<'a> GlyphOutline<'a> {
                     pos,
                     &self.generator.cached_soa,
                     &self.generator.cached_segment_vec,
-                    self.em_size,
+                    self.units_per_em,
                 );
 
                 let offset = ((total_h - y - 1) * total_w + x) * pixel_format.bytes_per_pixel();
@@ -293,7 +293,7 @@ impl<'a> GlyphOutline<'a> {
                     pos,
                     &self.generator.cached_soa,
                     &self.generator.cached_segment_vec,
-                    self.em_size,
+                    self.units_per_em,
                 );
 
                 let offset = ((total_h - y - 1) * total_w + x) * 4;
