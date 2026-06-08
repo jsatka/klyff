@@ -1,12 +1,17 @@
-//! Klyff-related code for the hello_world example.
+//! Klyff-related code for the custom_pipeline example.
 //!
-//! This module demonstrates the typical pattern for integrating klyff into your game loop:
-//! 1. [`KlyffState::setup`] - Initialize klyff resources (renderer, atlas, font system, text)
-//! 2. [`KlyffState::update`] - Rebuild text when layout or content changes (e.g., window resize)
-//! 3. [`KlyffState::render`] & [`KlyffState::render`] - Prepare and render text each frame
+//! This module demonstrates the typical pattern for using custom shader with klyff's text rendering.
+//! 1. [`KlyffState::setup`] - Initialize klyff resources (pipeline, buffers, atlas, font system, text)
+//! 2. [`KlyffState::update`] - Rebuild text
+//! 3. [`KlyffState::render`] - Render text each frame
+//!
+//! This setup uses the [`klyff::MeshEncoder`] from klyff, but does not use [`klyff::MaterialEncoder`].
+//! Instead it manually implements the same pattern of a new vertex buffer that's parallel to
+//! [`klyff::MeshEncoder`]'s vertex buffer.
 
 use klyff::{
-    EncoderContext, MeshEncoder, Rect, ScreenSizeUniform, TextureAtlas, TextureAtlasDescriptor,
+    EncoderContext, MeshEncoder, RasterizedTextPipeline, Rect, ScreenSizeUniform, TextureAtlas,
+    TextureAtlasDescriptor,
     cosmic_text::{Attrs, Family, FontSystem, Metrics},
     fontdb,
 };
@@ -15,22 +20,34 @@ use wgpu::RenderPipeline;
 
 /// Holds all klyff-related state: renderer, atlas, font system, and text.
 pub struct KlyffState {
-    msdf_generator: MsdfGenerator,
+    // Your custom pipeline.
     pipeline: RenderPipeline,
+
+    // Rendering & text resources.
+    msdf_generator: MsdfGenerator,
     screen_size_uniform: ScreenSizeUniform,
-    mesh_encoder: MeshEncoder,
     atlas: TextureAtlas,
     font_system: FontSystem,
+
+    mesh_encoder: MeshEncoder,
+
+    // Store your texts in whatever data you prefer. Convert them to [`klyff::Text`] when
+    // encoding.
     text: MyText,
 
     extra_vertex_buffer: wgpu::Buffer,
     extra_vertex_write: Vec<ExtraVertexData>,
+
+    // If you have no special requirements then you can use the rasterized pipeline as is.
+    // Otherwise if you need custom shader for rasterized glyphs, then the same pattern as
+    // MSDF applies.
+    rasterized_pipeline: klyff::RasterizedTextPipeline,
 }
 
 impl KlyffState {
     /// Initialize klyff resources. Call this once during app startup.
     ///
-    /// - Creates the text renderer for the given surface format
+    /// - Creates the wgpu pipeline and resources
     /// - Creates a texture atlas for caching glyphs
     /// - Loads fonts into a font system
     /// - Builds the initial text layout
@@ -55,6 +72,7 @@ impl KlyffState {
         });
 
         let pipeline = Self::create_pipeline(device, surface_format);
+        let rasterized_pipeline = RasterizedTextPipeline::new(device, surface_format);
 
         Self {
             pipeline,
@@ -67,6 +85,7 @@ impl KlyffState {
 
             extra_vertex_buffer,
             extra_vertex_write: vec![],
+            rasterized_pipeline,
         }
     }
 
@@ -140,6 +159,13 @@ impl KlyffState {
             wgpu::IndexFormat::Uint16,
         );
         pass.draw_indexed(0..self.mesh_encoder.msdf_index_count(), 0, 0..1);
+
+        self.rasterized_pipeline.render(
+            pass,
+            &self.atlas,
+            &self.screen_size_uniform,
+            &self.mesh_encoder,
+        );
     }
 
     fn make_font_system() -> FontSystem {

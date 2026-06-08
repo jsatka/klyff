@@ -3,7 +3,7 @@
 //! This module demonstrates the typical pattern for integrating klyff into your game loop:
 //! 1. [`KlyffState::setup`] - Initialize klyff resources (renderer, atlas, font system, text)
 //! 2. [`KlyffState::update`] - Rebuild text when layout or content changes (e.g., window resize)
-//! 3. [`KlyffState::prepare`] & [`KlyffState::render`] - Prepare and render text each frame
+//! 3. [`KlyffState::render`] - Render text each frame
 //!
 //! Note: This example uses a pre-baked atlas, so atlas creation happens externally in main.rs.
 //! The [`KlyffState::setup_with_atlas`] method accepts an existing atlas instead of creating one.

@@ -3,7 +3,7 @@
 //! This module demonstrates the typical pattern for integrating klyff into your game loop:
 //! 1. [`KlyffState::setup`] - Initialize klyff resources (renderer, atlas, font system, text)
 //! 2. [`KlyffState::update`] - Rebuild text when layout or content changes (e.g., window resize)
-//! 3. [`KlyffState::prepare`] & [`KlyffState::render`] - Prepare and render text each frame
+//! 3. [`KlyffState::render`] - Render text each frame
 
 use std::time::Instant;
 

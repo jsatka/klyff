@@ -108,6 +108,16 @@ impl MeshEncoder {
         &self.custom_glyphs
     }
 
+    /// Gets the vertex buffer layout for MSDF rendering path.
+    ///
+    /// The shader code declaration is expected to be:
+    /// ```wgsl
+    /// struct VertexInput {
+    ///     @location(0) uvw: vec3f,
+    ///     @location(1) screen_pos: vec2f,
+    ///     @location(2) font_size_px: f32,
+    /// }
+    /// ```
     pub fn msdf_vertex_buffer_layout() -> wgpu::VertexBufferLayout<'static> {
         const MSDF_MESH_ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
             // uvw
@@ -137,6 +147,15 @@ impl MeshEncoder {
         }
     }
 
+    /// Gets the vertex buffer layout for MSDF rendering path.
+    ///
+    /// The shader code declaration is expected to be:
+    /// ```wgsl
+    /// struct VertexInput {
+    ///     @location(0) uvw: vec3f,
+    ///     @location(1) screen_pos: vec2f,
+    /// }
+    /// ```
     pub fn rasterized_vertex_buffer_layout() -> wgpu::VertexBufferLayout<'static> {
         const RASTERIZED_MESH_ATTRIBUTES: [wgpu::VertexAttribute; 2] = [
             wgpu::VertexAttribute {

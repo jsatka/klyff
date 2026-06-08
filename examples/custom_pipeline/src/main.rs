@@ -1,4 +1,4 @@
-//! Showcasing the most basic klyff setup, rendering simple "Hello, world!" text.
+//! Showcasing custom pipeline setup.
 //! This file contains mostly boilerplate winit & wgpu code. See [`text::KlyffState`] for the
 //! relevant klyff-related code, demonstrating the typical setup/update/render pattern.
 
