@@ -1,6 +1,13 @@
+//! Showcasing the most basic klyff setup, rendering simple "Hello, world!" text.
+//! This file contains mostly boilerplate winit & wgpu code. See [`text::KlyffState`] for the
+//! relevant klyff-related code, demonstrating the typical setup/update/render pattern.
+
+mod text;
+
 use std::sync::Arc;
 
 use pollster::FutureExt as _;
+use text::KlyffState;
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
@@ -10,14 +17,12 @@ use winit::{
 };
 
 fn main() {
-    env_logger::init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+        .filter(Some("wgpu_hal"), log::LevelFilter::Warn)
+        .init();
     let event_loop = EventLoop::new().unwrap();
     event_loop.run_app(&mut App::default()).unwrap();
 }
-
-// ---------------------------------------------------------------------------
-// App state
-// ---------------------------------------------------------------------------
 
 #[derive(Default)]
 struct App {
@@ -31,9 +36,7 @@ impl ApplicationHandler for App {
         }
         let window = Arc::new(
             event_loop
-                .create_window(
-                    Window::default_attributes().with_title("klyff – custom pipeline"),
-                )
+                .create_window(Window::default_attributes().with_title("klyff – hello world"))
                 .unwrap(),
         );
         self.state = Some(State::new(window).block_on());
@@ -65,18 +68,14 @@ impl ApplicationHandler for App {
     }
 }
 
-// ---------------------------------------------------------------------------
-// GPU state
-// ---------------------------------------------------------------------------
-
 struct State {
     window: Arc<Window>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     surface: wgpu::Surface<'static>,
     surface_config: wgpu::SurfaceConfiguration,
-    /// The custom pipeline – will be replaced with a klyff pipeline later.
-    pipeline: wgpu::RenderPipeline,
+
+    klyff: KlyffState,
 }
 
 impl State {
@@ -124,7 +123,7 @@ impl State {
         };
         surface.configure(&device, &surface_config);
 
-        let pipeline = build_pipeline(&device, surface_format);
+        let klyff = KlyffState::setup(&device, surface_format, (size.width, size.height));
 
         Self {
             window,
@@ -132,7 +131,7 @@ impl State {
             queue,
             surface,
             surface_config,
-            pipeline,
+            klyff,
         }
     }
 
@@ -140,6 +139,7 @@ impl State {
         self.surface_config.width = size.width.max(1);
         self.surface_config.height = size.height.max(1);
         self.surface.configure(&self.device, &self.surface_config);
+        self.klyff.update((size.width, size.height));
     }
 
     fn render(&mut self) -> Result<(), wgpu::SurfaceError> {
@@ -154,6 +154,13 @@ impl State {
                 label: Some("render encoder"),
             });
 
+        self.klyff.prepare(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            (self.surface_config.width, self.surface_config.height),
+        );
+
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("render pass"),
@@ -163,9 +170,9 @@ impl State {
                     depth_slice: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.05,
-                            g: 0.05,
-                            b: 0.05,
+                            r: 0.1,
+                            g: 0.1,
+                            b: 0.1,
                             a: 1.0,
                         }),
                         store: wgpu::StoreOp::Store,
@@ -176,78 +183,11 @@ impl State {
                 timestamp_writes: None,
             });
 
-            pass.set_pipeline(&self.pipeline);
-            pass.draw(0..3, 0..1);
+            self.klyff.render(&mut pass);
         }
 
         self.queue.submit(std::iter::once(encoder.finish()));
         output.present();
         Ok(())
     }
-}
-
-// ---------------------------------------------------------------------------
-// Pipeline
-//
-// TODO: replace with klyff pipeline once the renderer is wired up.
-// ---------------------------------------------------------------------------
-
-const TRIANGLE_SHADER: &str = r#"
-@vertex
-fn vs_main(@builtin(vertex_index) idx: u32) -> @builtin(position) vec4<f32> {
-    var positions = array<vec2<f32>, 3>(
-        vec2<f32>( 0.0,  0.5),
-        vec2<f32>(-0.5, -0.5),
-        vec2<f32>( 0.5, -0.5),
-    );
-    let p = positions[idx];
-    return vec4<f32>(p, 0.0, 1.0);
-}
-
-@fragment
-fn fs_main() -> @location(0) vec4<f32> {
-    return vec4<f32>(1.0, 0.5, 0.2, 1.0);
-}
-"#;
-
-fn build_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("triangle shader"),
-        source: wgpu::ShaderSource::Wgsl(TRIANGLE_SHADER.into()),
-    });
-
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("pipeline layout"),
-        bind_group_layouts: &[],
-        push_constant_ranges: &[],
-    });
-
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("pipeline"),
-        layout: Some(&layout),
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vs_main"),
-            buffers: &[],
-            compilation_options: Default::default(),
-        },
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fs_main"),
-            targets: &[Some(wgpu::ColorTargetState {
-                format,
-                blend: Some(wgpu::BlendState::REPLACE),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-            compilation_options: Default::default(),
-        }),
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleList,
-            ..Default::default()
-        },
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        multiview: None,
-        cache: None,
-    })
 }

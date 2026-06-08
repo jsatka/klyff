@@ -125,7 +125,7 @@ impl KlyffState {
         let attrs = Attrs::new()
             .family(Family::Name("Open Sans"))
             .font_features(features);
-        StyledTextBuilder::new(
+        let mut text = StyledTextBuilder::new(
             Rect::from_xywh(
                 40.0,
                 40.0,
@@ -134,8 +134,8 @@ impl KlyffState {
             ),
             font_system,
             Metrics::new(30.0, 40.0),
-        )
-        .push_text(&body, &attrs, TextStyle::default())
-        .finish(font_system, &attrs)
+        );
+        text.push_text(&body, &attrs, TextStyle::default());
+        text.finish(font_system, &attrs)
     }
 }

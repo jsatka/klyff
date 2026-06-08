@@ -1,5 +1,3 @@
-use cosmic_text::{AttrsOwned, Shaping};
-
 use super::{DecodedGlyph, Rect, Text, TextStyle};
 
 pub type GlyphStyleMap = Box<dyn Fn(DecodedGlyph, TextStyle) -> TextStyle>;
@@ -74,9 +72,11 @@ impl StyledText {
 /// `other_style`.
 pub struct StyledTextBuilder {
     inner: StyledText,
-    spans: Vec<(String, AttrsOwned)>,
+    spans: Vec<(String, cosmic_text::AttrsOwned)>,
     /// All styles indexed by metadata. Split into `first_style` + `other_style` on `finish`.
     styles: Vec<TextStyle>,
+    shaping: cosmic_text::Shaping,
+    align: Option<cosmic_text::Align>,
 }
 
 impl StyledTextBuilder {
@@ -99,17 +99,25 @@ impl StyledTextBuilder {
             },
             spans: Vec::new(),
             styles: Vec::new(),
+            shaping: cosmic_text::Shaping::Advanced,
+            align: None,
         }
     }
 
-    pub fn scale(mut self, scale: f32) -> Self {
+    pub fn set_scale(&mut self, scale: f32) {
         self.inner.scale = scale;
-        self
     }
 
-    pub fn with_gradient_region(mut self, region: Option<Rect>) -> Self {
+    pub fn set_gradient_region(&mut self, region: Option<Rect>) {
         self.inner.gradient_region = region;
-        self
+    }
+
+    pub fn set_align(&mut self, align: Option<cosmic_text::Align>) {
+        self.align = align;
+    }
+
+    pub fn set_shaping(&mut self, shaping: cosmic_text::Shaping) {
+        self.shaping = shaping;
     }
 
     /// Append `content` as a new span with its own style slot.
@@ -124,7 +132,7 @@ impl StyledTextBuilder {
     ) -> usize {
         let metadata = self.styles.len();
         self.styles.push(style);
-        let mut owned = AttrsOwned::new(attrs);
+        let mut owned = cosmic_text::AttrsOwned::new(attrs);
         owned.metadata = metadata;
         self.spans.push((content.to_owned(), owned));
         metadata
@@ -150,7 +158,7 @@ impl StyledTextBuilder {
         // not allocate a style slot; its `metadata` carries the custom-glyph `id` instead.
         self.spans.push((
             super::CUSTOM_GLYPH_CHAR.to_string(),
-            AttrsOwned::new(&attrs),
+            cosmic_text::AttrsOwned::new(&attrs),
         ));
     }
 
@@ -166,14 +174,14 @@ impl StyledTextBuilder {
             self.inner.other_style = self.styles[1..].to_vec();
         }
 
-        let owned_default = AttrsOwned::new(default_attrs);
+        let owned_default = cosmic_text::AttrsOwned::new(default_attrs);
         let spans = self.spans.iter().map(|(s, a)| (s.as_str(), a.as_attrs()));
         self.inner.buf.set_rich_text(
             font_system,
             spans,
             &owned_default.as_attrs(),
-            Shaping::Advanced,
-            None,
+            self.shaping,
+            self.align,
         );
         self.inner.buf.shape_until_scroll(font_system, false);
 

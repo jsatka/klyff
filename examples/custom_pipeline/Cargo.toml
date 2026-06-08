@@ -9,3 +9,7 @@ wgpu = { workspace = true, features = ["vulkan", "dx12"] }
 pollster.workspace = true
 log.workspace = true
 env_logger.workspace = true
+klyff = { path = "../../crates/klyff" }
+klyff_msdf = { path = "../../crates/klyff_msdf" }
+cosmic-text.workspace = true
+bytemuck.workspace = true

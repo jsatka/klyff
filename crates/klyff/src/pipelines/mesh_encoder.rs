@@ -453,9 +453,11 @@ impl MeshEncoder {
 
                 for glyph in &mut self.decoded_glyphs_msdf[start_index_msdf..] {
                     glyph.text_rect_tight = text_rect_tight;
+                    glyph.total_glyphs_in_text = glyph_index;
                 }
                 for glyph in &mut self.decoded_glyphs_rasterized[start_index_rasterized..] {
                     glyph.text_rect_tight = text_rect_tight;
+                    glyph.total_glyphs_in_text = glyph_index;
                 }
             }
         }

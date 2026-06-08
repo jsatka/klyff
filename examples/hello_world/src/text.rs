@@ -87,12 +87,12 @@ impl KlyffState {
 
     fn build_text(font_system: &mut FontSystem, width: f32, height: f32) -> StyledText {
         let default_attrs = Attrs::new().family(Family::Name("Open Sans"));
-        StyledTextBuilder::new(
+        let mut text = StyledTextBuilder::new(
             Rect::from_xywh(40.0, 40.0, width - 80.0, height - 80.0),
             font_system,
             Metrics::new(48.0, 60.0),
-        )
-        .push_text("Hello, world!", &default_attrs, TextStyle::default())
-        .finish(font_system, &default_attrs)
+        );
+        text.push_text("Hello, world!", &default_attrs, TextStyle::default());
+        text.finish(font_system, &default_attrs)
     }
 }

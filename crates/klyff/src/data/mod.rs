@@ -38,7 +38,8 @@ impl Rect {
 
 // TODO: More convenience methods, trait impls
 /// RGBA color.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(transparent)]
 pub struct Color(pub glam::Vec4);
 
 impl Color {

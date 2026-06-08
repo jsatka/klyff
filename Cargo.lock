@@ -729,7 +729,11 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 name = "custom_pipeline"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
+ "cosmic-text",
  "env_logger",
+ "klyff",
+ "klyff_msdf",
  "log",
  "pollster",
  "wgpu",

@@ -215,7 +215,7 @@ impl MaterialEncoder {
         &mut self,
         ctx: EncoderContext<'_>,
         mesh_encoder: &MeshEncoder,
-        mut glyph_material_map: impl FnMut(DecodedGlyph) -> GlyphMaterial,
+        mut glyph_material_map: impl FnMut(&DecodedGlyph) -> GlyphMaterial,
     ) {
         profiling::scope!("MaterialEncoder::encode");
         self.content_write.clear();
@@ -223,7 +223,7 @@ impl MaterialEncoder {
         self.index_lookup.clear();
 
         for decoded_glyph in mesh_encoder.decoded_glyphs_msdf() {
-            let glyph_material = glyph_material_map(*decoded_glyph);
+            let glyph_material = glyph_material_map(decoded_glyph);
             let index = {
                 profiling::scope!("MaterialEncoder::dedup_lookup");
                 match self.index_lookup.iter().position(|m| m == &glyph_material) {
