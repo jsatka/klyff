@@ -2,6 +2,12 @@
 name = "klyff_msdf"
 version = "0.1.0"
 edition = "2024"
+description = "MSDF generation library with optional GPU acceleration."
+license = "MIT"
+repository = "TODO: https://github.com/user/klyff"
+documentation = "https://docs.rs/klyff_msdf"
+keywords = ["text", "msdf", "sdf", "font", "wgpu"]
+categories = ["rendering", "graphics"]
 
 [features]
 default = ["skrifa"]

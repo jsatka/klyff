@@ -1,3 +1,5 @@
+//! GPU-accelerated glyph generation utilities.
+
 #![cfg(feature = "wgpu")]
 use bytemuck::{Pod, Zeroable};
 

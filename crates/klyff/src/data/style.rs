@@ -75,12 +75,18 @@ impl TextStyle {
     }
 }
 
+/// How a glyph is colored.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GlyphColoring {
+    /// A single solid color.
     Solid(Color),
+    /// A linear gradient between two colors.
     Gradient {
+        /// The color at gradient position 0.
         primary: Color,
+        /// The color at gradient position 1.
         secondary: Color,
+        /// The gradient direction vector (normalized).
         direction: glam::Vec2,
     },
 }

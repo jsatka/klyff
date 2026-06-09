@@ -1,13 +1,13 @@
-//! # Klyff text rendereKlyff text renderer
+//! # Klyff text renderer
 //!
-//! A text renderer intended intended for games, with high customisability. It uses:
+//! A text renderer intended for games, with high customisability. It uses:
 //! - [`wgpu`] for rendering.
 //! - [`cosmic_text`] for shaping and layout.
 //! - [`skrifa`] & swash for font reading.
 //! - [`etagere`] for atlas packing.
 //! - [`klyff_msdf`] for MSDF generation (done entirely on the GPU with wgpu).
 //!
-//! Because glyphs are rendered with MSDF, glyphs can be scaled up inifnitely and still preseves
+//! Because glyphs are rendered with MSDF, glyphs can be scaled up infinitely and still preserves
 //! sharp corners. This is a pure rust reimplementation of this technique, originally invented by
 //! Chlumsky: [msdfgen](https://github.com/Chlumsky/msdfgen).
 //!
@@ -43,12 +43,12 @@
 //!
 //! // Build a `StyledText` for the given bounding box. Each call to `push_text` adds a run.
 //! let attrs = Attrs::new().family(Family::Name("Open Sans"));
-//! let text = StyledTextBuilder::new(
-//!         Rect::from_xywh(0.0, 0.0, width as f32, height as f32),
-//!         &mut font_system,
-//!         Metrics::new(48.0, 60.0))
-//!     .push_text("Hello, world!", &attrs, TextStyle::default())
-//!     .finish(&mut font_system, &attrs);
+//! let mut text_builder = StyledTextBuilder::new(
+//!     Rect::from_xywh(0.0, 0.0, width as f32, height as f32),
+//!     &mut font_system,
+//!     Metrics::new(48.0, 60.0));
+//! text_builder.push_text("Hello, world!", &attrs, TextStyle::default())
+//! let text = text_builder.finish(&mut font_system, &attrs);
 //!
 //! // Per frame: prepare uploads glyphs into the atlas and writes vertex buffers.
 //! let mut cmd_encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -150,7 +150,7 @@
 //! If you do not want new glyphs to be generated into the atlas during runtime, call
 //! [`TextureAtlas::freeze()`]; [`TextureAtlas::unfreeze()`] re-enables generation.
 //!
-//! See the `prebaked_atlas` example for desmonstration of this feature.
+//! See the `prebaked_atlas` example for demonstration of this feature.
 //!
 //! ### Custom glyphs
 //!

@@ -56,6 +56,7 @@ pub struct MeshEncoder {
 }
 
 impl MeshEncoder {
+    /// Create a new mesh encoder with GPU buffers.
     pub fn new(device: &wgpu::Device) -> Self {
         let make_buf = |label: &str, usage: wgpu::BufferUsages| {
             device.create_buffer(&wgpu::BufferDescriptor {
@@ -194,10 +195,12 @@ impl MeshEncoder {
         self.msdf_index_count
     }
 
+    /// Returns the MSDF vertex buffer.
     pub fn msdf_vertex_buffer(&self) -> &wgpu::Buffer {
         &self.msdf_vertex_buf
     }
 
+    /// Returns the MSDF index buffer.
     pub fn msdf_index_buffer(&self) -> &wgpu::Buffer {
         &self.msdf_index_buf
     }
@@ -209,10 +212,12 @@ impl MeshEncoder {
         self.rasterized_index_count
     }
 
+    /// Returns the rasterized glyph vertex buffer.
     pub fn rasterized_vertex_buffer(&self) -> &wgpu::Buffer {
         &self.rasterized_vertex_buf
     }
 
+    /// Returns the rasterized glyph index buffer.
     pub fn rasterized_index_buffer(&self) -> &wgpu::Buffer {
         &self.rasterized_index_buf
     }

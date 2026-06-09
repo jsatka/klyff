@@ -52,10 +52,12 @@ impl StyledText {
         }
     }
 
+    /// Iterate over all styles in this text.
     pub fn styles(&self) -> impl Iterator<Item = &TextStyle> {
         std::iter::once(&self.first_style).chain(self.other_style.iter())
     }
 
+    /// Returns the underlying `cosmic_text::Buffer`.
     pub fn buffer(&self) -> &cosmic_text::Buffer {
         &self.buf
     }
@@ -77,6 +79,9 @@ pub struct StyledTextBuilder {
 }
 
 impl StyledTextBuilder {
+    /// Create a new builder for styled text within `region`.
+    ///
+    /// `metrics` sets the default font size and line height for the text buffer.
     pub fn new(
         region: Rect,
         font_system: &mut cosmic_text::FontSystem,
@@ -101,18 +106,22 @@ impl StyledTextBuilder {
         }
     }
 
+    /// Set the scale factor applied to all glyphs.
     pub fn set_scale(&mut self, scale: f32) {
         self.inner.scale = scale;
     }
 
+    /// Set the region used for gradient UV normalization.
     pub fn set_gradient_region(&mut self, region: Option<Rect>) {
         self.inner.gradient_region = region;
     }
 
+    /// Set the text alignment.
     pub fn set_align(&mut self, align: Option<cosmic_text::Align>) {
         self.align = align;
     }
 
+    /// Set the text shaping mode.
     pub fn set_shaping(&mut self, shaping: cosmic_text::Shaping) {
         self.shaping = shaping;
     }

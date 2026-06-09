@@ -130,6 +130,7 @@ pub struct MaterialEncoder {
 }
 
 impl MaterialEncoder {
+    /// Create a new material encoder with GPU buffers.
     pub fn new(device: &wgpu::Device) -> Self {
         let bind_group_layout = Self::storage_bind_group_layout(device);
         let content_buffer = device.create_buffer(&wgpu::BufferDescriptor {

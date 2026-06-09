@@ -2,6 +2,12 @@
 name = "klyff"
 version = "0.1.0"
 edition = "2024"
+description = "Text rendering library for games with MSDF support"
+license = "MIT"
+repository = "TODO: https://github.com/user/klyff"
+documentation = "https://docs.rs/klyff"
+keywords = ["text", "font", "rendering", "msdf", "wgpu", "gamedev"]
+categories = ["rendering", "game-development", "graphics"]
 
 [dependencies]
 klyff_msdf = { path = "../klyff_msdf", features = [ "skrifa", "wgpu" ]}
