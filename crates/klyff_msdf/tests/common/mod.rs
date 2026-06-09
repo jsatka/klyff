@@ -175,7 +175,7 @@ Deviation ratio: MSDF = {msdf_deviation}, MTSDF Pseudo = {mtsdf_pseudo_deviation
 }
 
 pub fn dist_to_color(m: u8, em_size: f32) -> u8 {
-    let dist = ((m as f32) / 255. - 0.5) * (em_size * 0.25);
+    let dist = ((m as f32) / 255. - 0.5) * em_size;
     let w = (dist / (em_size * 0.006)).clamp(-1., 1.);
     ((w + 1.) / 2. * 255.) as u8
 }
