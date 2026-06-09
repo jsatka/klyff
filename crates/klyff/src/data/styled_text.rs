@@ -66,10 +66,7 @@ impl StyledText {
 // TODO: This allocates two vecs. Avoidable?
 /// Builder for [`StyledText`].
 ///
-/// Spans are pushed via [`StyledTextBuilder::push_text`] (always allocates a new style slot) or
-/// [`StyledTextBuilder::push_text_compact`] (reuses an existing slot when the [`TextStyle`]
-/// already exists). The first span seeds `first_style`; subsequent unique spans append to
-/// `other_style`.
+/// Spans are pushed via [`StyledTextBuilder::push_text`] (always allocates a new style slot).
 pub struct StyledTextBuilder {
     inner: StyledText,
     spans: Vec<(String, cosmic_text::AttrsOwned)>,

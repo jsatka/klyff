@@ -1,7 +1,7 @@
 //! Klyff-related code for the prebaked_atlas example.
 //!
 //! This module demonstrates the typical pattern for integrating klyff into your game loop:
-//! 1. [`KlyffState::setup`] - Initialize klyff resources (renderer, atlas, font system, text)
+//! 1. [`KlyffState::setup_with_atlas`] - Initialize klyff resources (renderer, atlas, font system, text)
 //! 2. [`KlyffState::update`] - Rebuild text when layout or content changes (e.g., window resize)
 //! 3. [`KlyffState::render`] - Render text each frame
 //!

@@ -4,9 +4,9 @@
 //! the GPU the first time it is seen. For a known, fixed character set you can pay that cost ahead
 //! of time, and persist the result with the `serde` feature:
 //!
-//! - [`TextureAtlas::bake`] reads the populated atlas back from the GPU into a serializable
-//!   [`BakedAtlas`].
-//! - [`TextureAtlas::from_baked`] reconstructs the atlas from that snapshot without regenerating a
+//! - [`klyff::TextureAtlas::bake`] reads the populated atlas back from the GPU into a serializable
+//!   [`klyff::BakedAtlas`].
+//! - [`klyff::TextureAtlas::from_baked`] reconstructs the atlas from that snapshot without regenerating a
 //!   single glyph.
 //!
 //! This example bakes the entire printable ASCII set in Open Sans into a file in the user's cache

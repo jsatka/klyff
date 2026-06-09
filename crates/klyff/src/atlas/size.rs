@@ -1,4 +1,4 @@
-/// Size of [`TextureAtlas`].
+/// Size of [`crate::TextureAtlas`].
 ///
 /// The atlas can start out as or grow into a texture array. An atlas with layer count of 2 or
 /// above have the maximum texture width & height that the device allows, while an atlas with only

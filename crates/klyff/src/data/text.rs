@@ -33,7 +33,7 @@ pub struct DecodedGlyph {
 /// A low-level view of a text laid out into a [`cosmic_text::Buffer`], suitable for
 /// [`crate::MeshEncoder::encode`].
 ///
-/// Borrows its buffer from an owner (typically a [`StyledText`]). Identifies the text with `id`
+/// Borrows its buffer from an owner (typically a [`crate::StyledText`]). Identifies the text with `id`
 /// (text-level) and propagates per-attr [`cosmic_text::Attrs::metadata`] onto each
 /// [`DecodedGlyph::metadata`] for downstream style routing.
 #[derive(Clone, Copy)]
