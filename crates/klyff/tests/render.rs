@@ -42,13 +42,13 @@ fn make_text(font_system: &mut klyff::cosmic_text::FontSystem, style: TextStyle)
     use klyff::cosmic_text::{Attrs, Family, Metrics};
 
     let default_attrs = Attrs::new().family(Family::Name("Open Sans"));
-    klyff::StyledTextBuilder::new(
+    let mut text_builder = klyff::StyledTextBuilder::new(
         Rect::from_xywh(0.0, 0.0, WIDTH as f32, HEIGHT as f32),
         font_system,
         Metrics::new(48.0, 60.0),
-    )
-    .push_text("klyff", &default_attrs, style)
-    .finish(font_system, &default_attrs)
+    );
+    text_builder.push_text("klyff", &default_attrs, style);
+    text_builder.finish(font_system, &default_attrs)
 }
 
 fn render_frame(
@@ -234,14 +234,14 @@ fn make_multi_style_text(font_system: &mut klyff::cosmic_text::FontSystem) -> St
     use klyff::cosmic_text::{Attrs, Family, Metrics};
 
     let default_attrs = Attrs::new().family(Family::Name("Open Sans"));
-    klyff::StyledTextBuilder::new(
+    let mut text_builder = klyff::StyledTextBuilder::new(
         Rect::from_xywh(0.0, 0.0, WIDTH as f32, HEIGHT as f32),
         font_system,
         Metrics::new(48.0, 60.0),
-    )
-    .push_text("kly", &default_attrs, style())
-    .push_text("ff", &default_attrs, alt_style())
-    .finish(font_system, &default_attrs)
+    );
+    text_builder.push_text("kly", &default_attrs, style());
+    text_builder.push_text("ff", &default_attrs, alt_style());
+    text_builder.finish(font_system, &default_attrs)
 }
 
 fn make_text_with_font(
@@ -252,13 +252,13 @@ fn make_text_with_font(
     use klyff::cosmic_text::{Attrs, Family, Metrics};
 
     let default_attrs = Attrs::new().family(Family::Name(family));
-    klyff::StyledTextBuilder::new(
+    let mut text_builder = klyff::StyledTextBuilder::new(
         Rect::from_xywh(0.0, 0.0, WIDTH as f32, HEIGHT as f32),
         font_system,
         Metrics::new(48.0, 60.0),
-    )
-    .push_text(content, &default_attrs, style())
-    .finish(font_system, &default_attrs)
+    );
+    text_builder.push_text(content, &default_attrs, style());
+    text_builder.finish(font_system, &default_attrs)
 }
 
 #[test]
@@ -294,16 +294,16 @@ fn render_custom_glyphs() {
     let custom_font = klyff::setup_custom_glyph_font(&mut font_system);
 
     let default_attrs = Attrs::new().family(Family::Name("Open Sans"));
-    let text = klyff::StyledTextBuilder::new(
+    let mut text_builder = klyff::StyledTextBuilder::new(
         Rect::from_xywh(0.0, 0.0, WIDTH as f32, HEIGHT as f32),
         &mut font_system,
         Metrics::new(48.0, 60.0),
-    )
-    .push_text("ab", &default_attrs, style())
-    .push_custom_glyph(42, 40.0, 30.0)
-    .push_text("cd", &default_attrs, style())
-    .push_custom_glyph(7, 24.0, 24.0)
-    .finish(&mut font_system, &default_attrs);
+    );
+    text_builder.push_text("ab", &default_attrs, style());
+    text_builder.push_custom_glyph(42, 40.0, 30.0);
+    text_builder.push_text("cd", &default_attrs, style());
+    text_builder.push_custom_glyph(7, 24.0, 24.0);
+    let text = text_builder.finish(&mut font_system, &default_attrs);
 
     let mut renderer = TextRenderer::new(&device, SURFACE_FORMAT);
     renderer.set_custom_glyph_font(Some(custom_font));

@@ -63,8 +63,6 @@ impl StyledText {
     }
 }
 
-// TODO: implement more conversion into StyledText
-
 // TODO: This allocates two vecs. Avoidable?
 /// Builder for [`StyledText`].
 ///
@@ -233,4 +231,203 @@ fn style_padding(style: &TextStyle, min_font_size: f32) -> Option<(usize, usize)
     let ppem = crate::atlas::DEFAULT_PPEM;
     let needed = (outer_extent_px * ppem / min_font_size).ceil() as usize;
     (needed > crate::atlas::DEFAULT_PADDING).then_some((needed, needed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Outline, Rect, TextStyle};
+    use cosmic_text::{Attrs, FontSystem, Metrics};
+
+    fn font_system() -> FontSystem {
+        FontSystem::new()
+    }
+
+    fn region() -> Rect {
+        Rect::from_xywh(0.0, 0.0, 800.0, 600.0)
+    }
+
+    fn metrics() -> Metrics {
+        Metrics::new(16.0, 20.0)
+    }
+
+    fn style_with_stroke(width: f32) -> TextStyle {
+        TextStyle {
+            stroke_out: Outline {
+                width,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn new_default_val() {
+        let mut fs = font_system();
+        let r = region();
+        let text = StyledTextBuilder::new(r, &mut fs, metrics()).finish(&mut fs, &Attrs::new());
+        assert_eq!(text.region, r);
+        assert_eq!(text.scale, 1.0);
+        assert_eq!(text.gradient_region, None);
+    }
+
+    #[test]
+    fn set_scale_reflected_on_finish() {
+        let mut fs = font_system();
+        let mut builder = StyledTextBuilder::new(region(), &mut fs, metrics());
+        builder.set_scale(2.5);
+        let text = builder.finish(&mut fs, &Attrs::new());
+        assert_eq!(text.scale, 2.5);
+    }
+
+    #[test]
+    fn set_gradient_region_some() {
+        let mut fs = font_system();
+        let grad = Rect::from_xywh(10.0, 10.0, 400.0, 300.0);
+        let mut builder = StyledTextBuilder::new(region(), &mut fs, metrics());
+        builder.set_gradient_region(Some(grad));
+        let text = builder.finish(&mut fs, &Attrs::new());
+        assert_eq!(text.gradient_region, Some(grad));
+    }
+
+    #[test]
+    fn set_gradient_region_none_clears() {
+        let mut fs = font_system();
+        let mut builder = StyledTextBuilder::new(region(), &mut fs, metrics());
+        builder.set_gradient_region(Some(region()));
+        builder.set_gradient_region(None);
+        let text = builder.finish(&mut fs, &Attrs::new());
+        assert_eq!(text.gradient_region, None);
+    }
+
+    #[test]
+    fn push_text_first_index_is_zero() {
+        let mut fs = font_system();
+        let mut builder = StyledTextBuilder::new(region(), &mut fs, metrics());
+        let idx = builder.push_text("hello", &Attrs::new(), TextStyle::default());
+        assert_eq!(idx, 0);
+    }
+
+    #[test]
+    fn push_text_indices_increment() {
+        let mut fs = font_system();
+        let mut builder = StyledTextBuilder::new(region(), &mut fs, metrics());
+        let a = builder.push_text("a", &Attrs::new(), TextStyle::default());
+        let b = builder.push_text("b", &Attrs::new(), TextStyle::default());
+        let c = builder.push_text("c", &Attrs::new(), TextStyle::default());
+        assert_eq!((a, b, c), (0, 1, 2));
+    }
+
+    #[test]
+    fn push_custom_glyph_does_not_consume_style_slot() {
+        let mut fs = font_system();
+        let mut builder = StyledTextBuilder::new(region(), &mut fs, metrics());
+        let before = builder.push_text("a", &Attrs::new(), TextStyle::default());
+        builder.push_custom_glyph(42, 16.0, 16.0);
+        let after = builder.push_text("b", &Attrs::new(), TextStyle::default());
+        assert_eq!((before, after), (0, 1));
+    }
+
+    #[test]
+    fn finish_no_spans_has_default_first_style() {
+        let mut fs = font_system();
+        let text =
+            StyledTextBuilder::new(region(), &mut fs, metrics()).finish(&mut fs, &Attrs::new());
+        assert_eq!(*text.style_at(0), TextStyle::default());
+    }
+
+    #[test]
+    fn finish_no_spans_styles_yields_one_item() {
+        let mut fs = font_system();
+        let text =
+            StyledTextBuilder::new(region(), &mut fs, metrics()).finish(&mut fs, &Attrs::new());
+        assert_eq!(text.styles().count(), 1);
+    }
+
+    #[test]
+    fn style_at_single_span() {
+        let mut fs = font_system();
+        let mut builder = StyledTextBuilder::new(region(), &mut fs, metrics());
+        builder.push_text("hello", &Attrs::new(), style_with_stroke(3.0));
+        let text = builder.finish(&mut fs, &Attrs::new());
+        assert_eq!(text.style_at(0).stroke_out.width, 3.0);
+    }
+
+    #[test]
+    fn style_at_multiple_spans() {
+        let mut fs = font_system();
+        let mut builder = StyledTextBuilder::new(region(), &mut fs, metrics());
+        builder.push_text("a", &Attrs::new(), style_with_stroke(1.0));
+        builder.push_text("b", &Attrs::new(), style_with_stroke(2.0));
+        builder.push_text("c", &Attrs::new(), style_with_stroke(3.0));
+        let text = builder.finish(&mut fs, &Attrs::new());
+        assert_eq!(text.style_at(0).stroke_out.width, 1.0);
+        assert_eq!(text.style_at(1).stroke_out.width, 2.0);
+        assert_eq!(text.style_at(2).stroke_out.width, 3.0);
+    }
+
+    #[test]
+    fn style_at_out_of_range_falls_back_to_first() {
+        let mut fs = font_system();
+        let mut builder = StyledTextBuilder::new(region(), &mut fs, metrics());
+        builder.push_text("a", &Attrs::new(), style_with_stroke(1.0));
+        builder.push_text("b", &Attrs::new(), style_with_stroke(2.0));
+        let text = builder.finish(&mut fs, &Attrs::new());
+        assert_eq!(text.style_at(99).stroke_out.width, 1.0);
+    }
+
+    #[test]
+    fn styles_yields_all_in_push_order() {
+        let mut fs = font_system();
+        let mut builder = StyledTextBuilder::new(region(), &mut fs, metrics());
+        builder.push_text("a", &Attrs::new(), style_with_stroke(1.0));
+        builder.push_text("b", &Attrs::new(), style_with_stroke(2.0));
+        builder.push_text("c", &Attrs::new(), style_with_stroke(3.0));
+        let text = builder.finish(&mut fs, &Attrs::new());
+        let widths: Vec<f32> = text.styles().map(|s| s.stroke_out.width).collect();
+        assert_eq!(widths, [1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn styles_count_matches_span_count() {
+        let mut fs = font_system();
+        let mut builder = StyledTextBuilder::new(region(), &mut fs, metrics());
+        builder.push_text("a", &Attrs::new(), TextStyle::default());
+        builder.push_text("b", &Attrs::new(), TextStyle::default());
+        let text = builder.finish(&mut fs, &Attrs::new());
+        assert_eq!(text.styles().count(), 2);
+    }
+
+    #[test]
+    fn buffer_accessible() {
+        let mut fs = font_system();
+        let text =
+            StyledTextBuilder::new(region(), &mut fs, metrics()).finish(&mut fs, &Attrs::new());
+        let _ = text.buffer();
+    }
+
+    #[test]
+    fn as_text_id_propagated() {
+        let mut fs = font_system();
+        let text =
+            StyledTextBuilder::new(region(), &mut fs, metrics()).finish(&mut fs, &Attrs::new());
+        assert_eq!(text.as_text(99).id, 99);
+    }
+
+    #[test]
+    fn as_text_region_propagated() {
+        let mut fs = font_system();
+        let r = region();
+        let text = StyledTextBuilder::new(r, &mut fs, metrics()).finish(&mut fs, &Attrs::new());
+        assert_eq!(text.as_text(0).region, r);
+    }
+
+    #[test]
+    fn as_text_scale_propagated() {
+        let mut fs = font_system();
+        let mut builder = StyledTextBuilder::new(region(), &mut fs, metrics());
+        builder.set_scale(3.0);
+        let text = builder.finish(&mut fs, &Attrs::new());
+        assert_eq!(text.as_text(0).scale, 3.0);
+    }
 }

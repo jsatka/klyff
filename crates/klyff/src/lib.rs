@@ -3,7 +3,7 @@
 //! A text renderer intended for games, with high customisability. It uses:
 //! - [`wgpu`] for rendering.
 //! - [`cosmic_text`] for shaping and layout.
-//! - [`skrifa`] & swash for font reading.
+//! - [`skrifa`] & [`swash`] for font reading.
 //! - [`etagere`] for atlas packing.
 //! - [`klyff_msdf`] for MSDF generation (done entirely on the GPU with wgpu).
 //!
@@ -16,11 +16,12 @@
 //!
 //! ### High level API
 //!
-//! The high level API mainly involves [`TextRenderer`] and [`StyledText`]. [`TextRenderer::new()`]
-//! creates a basic renderer drawing only the glyph's body, and [`TextRenderer::with_styling()`]
-//! allows drawing texts with additional styling such as shadow, outline or glow. Each styling
-//! type is drawn with a separate draw call, so disable what you don't need in the [`Features`]
-//! parameter.
+//! The high level API mainly involves [`TextRenderer`] and [`StyledText`].
+//!
+//! First, create a [`TextRenderer`] with [`TextRenderer::new()`] for a basic renderer drawing
+//! only the glyph's body, or [`TextRenderer::with_styling()`] to draw texts with additional
+//! styling such as shadow, outline or glow. Each styling type is drawn with a separate draw call,
+//! so disable what you don't need in the [`Features`] parameter.
 //!
 //! ```rust, no_run
 //! use klyff::{
@@ -87,12 +88,10 @@
 //!
 //! #### Features
 //!
-//! For demonstrations of this crate's features, check out the examples.
-//!
 //! 1. Styling
 //!
-//! Styling is done through [`StyledText`]. Each text can hold multiple runs of text, each with its
-//! own styling. Build a styled text with a [`StyledTextBuilder`].
+//! Styling is done through [`StyledText`]. Each text can hold multiple chunks of text, each with its
+//! own styling. Build styled text with [`StyledTextBuilder`].
 //!
 //! When styling is enabled, each effect is drawn as a separate draw call in back-to-front order
 //! (shadow - outer glow - outer stroke - fill - inner glow - inner stroke) to avoid overlap between
@@ -108,7 +107,17 @@
 //! rasterized as is into the atlas, and rendered with a separate pipeline. Currently, styling is
 //! not supported for these glyphs (though it is feasible to implement in the future).
 //!
-//! 3. Custom pipeline
+//! 3. Custom glyphs
+//!
+//! [`StyledText`] supports injecting custom glyphs into text. They are represented with an empty
+//! glyph in the Private Use Area (PUA) defined by a custom font. You can set it up by calling
+//! [`setup_custom_glyph_font`].
+//!
+//! Klyff does not handle rendering custom glyphs, instead it stores the processed glyphs and
+//! their position in a [`Vec`] which can be read back and rendered later by application code. Both
+//! [`TextRenderer`] and [`MeshEncoder`] supports this operation.
+//!
+//! 4. Custom pipeline
 //!
 //! TextRenderer supports passing in custom pipeline for MSDF and rasterized glyphs through
 //! [`TextRenderer::with_custom_pipeline`]. This is intended for use cases such as specifying
@@ -123,20 +132,19 @@
 //!
 //! For renderers that need full shader control, klyff splits the work into composable encoders.
 //!
-//! - [`MeshEncoder`] decodes [`Text`] into the vertex / index buffers shared by every pass. It
-//!   also records a [`DecodedGlyph`] entry per glyph so downstream passes can attach per-glyph
-//!   attributes without re-running layout. One [`MeshEncoder`] can feed many material encoders.
+//! - [`MeshEncoder`] decodes [`Text`] into the vertex / index buffers, which is then shared across
+//!   all draw calls. It records a list of [`DecodedGlyph`] entry, allowing you to attach per-glyph
+//!   attributes without re-running layout.
 //!
 //! - [`MaterialEncoder`] walks the decoded glyphs and produces a parallel vertex buffer of
-//!   [`GlyphMaterial`] data — the per-glyph distance range, color, gradient region, offset and
-//!   roundness consumed by the built-in MSDF shader. One [`MaterialEncoder`] corresponds to one
-//!   draw call / one layer (fill, stroke, glow, shadow, …); the layered effects of
-//!   [`TextRenderer`] are themselves implemented as multiple [`MaterialEncoder`]s sharing one
-//!   [`MeshEncoder`].
+//!   [`GlyphMaterial`] data - drawing instruction consumed by the built-in MSDF shader. One
+//!   [`MaterialEncoder`] corresponds to one draw call / one layer (fill, stroke, glow, shadow, …);
+//!   the layered effects of [`TextRenderer`] are themselves implemented as multiple
+//!   [`MaterialEncoder`]s sharing one [`MeshEncoder`].
 //!
 //! If the built-in [`GlyphMaterial`] does not cover your effect, the same pattern still applies:
-//! iterate the [`MeshEncoder`]'s [`DecodedGlyph`]s, emit your own parallel vertex buffer keyed
-//! by vertex index, and bind it alongside the mesh buffer in your own pipeline.
+//! iterate the [`MeshEncoder`]'s [`DecodedGlyph`]s, emit your own parallel vertex buffer and bind
+//! it alongside the mesh buffer in your own pipeline.
 //!
 //! You can see an example of these patterns in the `custom_pipeline` example crate.
 //!
@@ -151,16 +159,6 @@
 //! [`TextureAtlas::freeze()`]; [`TextureAtlas::unfreeze()`] re-enables generation.
 //!
 //! See the `prebaked_atlas` example for demonstration of this feature.
-//!
-//! ### Custom glyphs
-//!
-//! [`StyledText`] supports injecting custom glyphs into text. They are represented with an empty
-//! glyph in the Private Use Area (PUA) defined by a custom font. You can set it up by calling
-//! [`setup_custom_glyph_font`].
-//!
-//! Klyff does not handle rendering custom glyphs, instead it stores the processed glyphs and
-//! their position in a [`Vec`] which can be read back and rendered later by application code. Both
-//! [`TextRenderer`] and [`MeshEncoder`] supports this operation.
 //!
 //! ### Versioning
 //!
