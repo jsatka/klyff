@@ -10,7 +10,7 @@ keywords = ["text", "font", "rendering", "msdf", "wgpu", "gamedev"]
 categories = ["rendering", "game-development", "graphics"]
 
 [dependencies]
-klyff_msdf = { path = "../klyff_msdf", features = [ "skrifa", "wgpu" ]}
+klyff_msdf = { version = "0.1.0", path = "../klyff_msdf", features = [ "skrifa", "wgpu" ]}
 cosmic-text.workspace = true
 fontdb.workspace = true
 glam.workspace = true

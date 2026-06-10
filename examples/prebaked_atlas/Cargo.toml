@@ -2,6 +2,7 @@
 name = "prebaked_atlas"
 version.workspace = true
 edition.workspace = true
+publish = false
 
 [dependencies]
 # The `serde` feature unlocks `TextureAtlas::bake` / `from_baked`.

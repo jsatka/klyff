@@ -2,6 +2,7 @@
 name = "hello_world"
 version.workspace = true
 edition.workspace = true
+publish = false
 
 [dependencies]
 klyff = { path = "../../crates/klyff" }

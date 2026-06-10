@@ -8,6 +8,10 @@ repository = "https://codeberg.org/SnailBionicLab/klyff"
 documentation = "https://docs.rs/klyff_msdf"
 keywords = ["text", "msdf", "sdf", "font", "wgpu"]
 categories = ["rendering", "graphics"]
+exclude = [
+    "tests/ref/*", 
+    "proptest-regressions"
+]
 
 [features]
 default = ["skrifa"]
