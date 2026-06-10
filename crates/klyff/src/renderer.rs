@@ -185,10 +185,10 @@ impl TextRenderer {
                 let mut style = st
                     .map(|st| *st.style_at(glyph.metadata))
                     .unwrap_or(fallback_style);
-                per_glyph_styling(&glyph, &mut style);
+                per_glyph_styling(glyph, &mut style);
                 let style = style.clamped_to_msdf_range(glyph.font_size_px);
                 let gradient_region = st.and_then(|st| st.gradient_region);
-                builder(&style, &glyph, gradient_region)
+                builder(&style, glyph, gradient_region)
             });
         });
     }

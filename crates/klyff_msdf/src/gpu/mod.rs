@@ -162,10 +162,10 @@ impl MtsdfGpuWriter {
     /// Queue a glyph to be rasterized into `region` on the next call to [`Self::write_glyphs`].
     pub fn add_glyph(&mut self, outline: GlyphOutline<'_>, region: AtlasRegion) {
         profiling::scope!("GpuMsdfWriter::add_glyph");
-        let segs = outline.segments();
-        let soa = outline.soa();
-        let units_per_em = outline.units_per_em_raw();
-        let bound = outline.bound_raw();
+        let segs = &outline.generator.cached_segment_vec;
+        let soa = &outline.generator.cached_soa;
+        let units_per_em = outline.units_per_em;
+        let bound = outline.bound;
 
         let seg_from = self.segments.len() as u32;
         push_segments(&mut self.segments, segs, soa);

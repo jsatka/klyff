@@ -13,8 +13,8 @@ use crate::{
 /// and produce a [`GlyphOutline`], from which you can generate distance fields.
 #[derive(Default)]
 pub struct MsdfGenerator {
-    cached_segment_vec: Vec<Segment>,
-    cached_soa: SegmentSoa,
+    pub(crate) cached_segment_vec: Vec<Segment>,
+    pub(crate) cached_soa: SegmentSoa,
     cached_color: Vec<u8>,
     intersect_remove_state: IntersectRemoveState,
     segment_deviation_threshold: f32,
@@ -128,30 +128,12 @@ impl MsdfGenerator {
 /// The lifetime is bound to the [`MsdfGenerator`] that produced this instance: you can not use the
 /// generator again until this instance is dropped.
 pub struct GlyphOutline<'a> {
-    generator: &'a mut MsdfGenerator,
-    units_per_em: f32,
-    height: f32,
-    width: f32,
-    closest_non_intesecting_dist: f32,
-    bound: Aabb,
-}
-
-impl<'a> GlyphOutline<'a> {
-    pub(crate) fn segments(&self) -> &[Segment] {
-        &self.generator.cached_segment_vec
-    }
-
-    pub(crate) fn soa(&self) -> &crate::segment_soa::SegmentSoa {
-        &self.generator.cached_soa
-    }
-
-    pub(crate) fn units_per_em_raw(&self) -> f32 {
-        self.units_per_em
-    }
-
-    pub(crate) fn bound_raw(&self) -> Aabb {
-        self.bound
-    }
+    pub(crate) generator: &'a mut MsdfGenerator,
+    pub(crate) units_per_em: f32,
+    pub(crate) height: f32,
+    pub(crate) width: f32,
+    pub(crate) closest_non_intesecting_dist: f32,
+    pub(crate) bound: Aabb,
 }
 
 /// Region of a texture atlas.
