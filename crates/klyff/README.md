@@ -1,5 +1,9 @@
 # Klyff text rendering
 
+<img src="https://img.shields.io/badge/min%20rust-1.91-green.svg" alt="Minimum Rust Version">
+<a href="https://docs.rs/klyff"><img src="https://docs.rs/klyff/badge.svg" alt="docs.rs"></a>
+<a href="https://crates.io/crates/klyff"><img src="https://img.shields.io/crates/v/klyff.svg?label=klyff" alt="crates.io"></a>
+
 Klyff is a text rendering library designed for games with high customization needs, built on [cosmic_text](https://crates.io/crates/cosmic_text) and [wgpu](https://crates.io/crates/wgpu). 
 
 It uses a technique called MSDF (Multi-channel Signed Distance Field), which supports infinite scaling while still retaining sharp corners (as opposed to SDF). MSDF generation is reimplemented in 100% pure Rust, instead of binding to the original [msdfgen](https://github.com/Chlumsky/msdfgen) C++ library.
@@ -9,7 +13,7 @@ It uses a technique called MSDF (Multi-channel Signed Distance Field), which sup
 - **MSDF-based rendering** - Glyphs scale infinitely without losing sharpness
 - **Rich text styling** - Supports outline, glow (inner/outer), and shadow effects
 - **Gradient support** - Linear gradients for text fill and effects
-- **GPU-accelerated MSDF generation** - Generate distance fields directly on the GPU via compute shaders
+- **GPU-accelerated MSDF generation** - Generate distance fields directly on the GPU
 - **Rasterized glyph fallback** - Colored emoji and bitmap glyphs render correctly
 - **Custom glyphs** - Inject application-defined glyphs into text layout
 - **Atlas baking** - Pre-generate glyph atlases offline for faster startup

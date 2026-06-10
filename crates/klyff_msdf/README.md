@@ -1,10 +1,16 @@
 # Klyff MSDF generation
 
+<img src="https://img.shields.io/badge/min%20rust-1.91-green.svg" alt="Minimum Rust Version">
+<a href="https://docs.rs/klyff_msdf"><img src="https://docs.rs/klyff_msdf/badge.svg" alt="docs.rs"></a>
+<a href="https://crates.io/crates/klyff_msdf"><img src="https://img.shields.io/crates/v/klyff_msdf.svg?label=klyff_msdf" alt="crates.io"></a>
+
 klyff_msdf is a MSDF generation library. It supports klyff, a text rendering library designed for games with high customization needs.
 
 MSDF (Multi-channel Signed Distance Field) is a technique for text rendering, originally made by Chlumsky at [msdfgen](https://github.com/Chlumsky/msdfgen). It supports infinite scaling while still retaining sharp corners (as opposed to SDF).
 
 MSDF generation is reimplemented in 100% pure Rust, instead of binding to the original [msdfgen](https://github.com/Chlumsky/msdfgen) C++ library.
+
+See also: [klyff](https://crates.io/crates/klyff), a text rendering library based on this crate.
 
 ## Features
 - **GPU generation** - Glyphs can be generated on the gpu using [wgpu](https://crates.io/crates/wgpu), gated behind [`wgpu`] feature flag.
