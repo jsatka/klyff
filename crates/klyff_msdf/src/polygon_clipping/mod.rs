@@ -24,11 +24,17 @@ struct Split {
     pos: Vec2,
 }
 
-/// Split intersecting segments and discard edges that do not contribute to shape outline.
+/// Split intersecting segments and discard edges that do not contribute to the
+/// shape outline.
+///
+/// Returns `None` when cleanup removes the complete outline or intersection
+/// splitting would exceed `max_segments`. Callers must treat either case as
+/// unsupported vector input instead of attempting generation.
 pub(crate) fn remove_intersecting_shapes(
     segments: &mut Vec<Segment>,
     state: &mut IntersectRemoveState,
-) -> f32 {
+    max_segments: usize,
+) -> Option<f32> {
     let mut shape_closest_distance_sqr = f32::MAX;
     state.splits.clear();
 
@@ -66,7 +72,7 @@ pub(crate) fn remove_intersecting_shapes(
     }
 
     if state.splits.is_empty() {
-        return shape_closest_distance_sqr;
+        return Some(shape_closest_distance_sqr);
     }
 
     state
@@ -78,6 +84,14 @@ pub(crate) fn remove_intersecting_shapes(
     state
         .splits
         .dedup_by(|x, y| are_very_close_points(x.pos, y.pos) && x.seg_index == y.seg_index);
+
+    if segments
+        .len()
+        .checked_add(state.splits.len())
+        .is_none_or(|total| total > max_segments)
+    {
+        return None;
+    }
 
     let len_before_split = segments.len();
 
@@ -92,10 +106,8 @@ pub(crate) fn remove_intersecting_shapes(
     }
 
     state.valid_segment.resize(segments.len(), false);
-    let mut s = "".to_string();
     for i in 0..segments.len() {
         state.valid_segment[i] = validity::is_valid_segment(i, segments, len_before_split);
-        s.push_str(&format!("{:?} - {}\n", segments[i], state.valid_segment[i]));
     }
     for i in (0..segments.len()).rev() {
         if !state.valid_segment[i] {
@@ -104,11 +116,11 @@ pub(crate) fn remove_intersecting_shapes(
     }
 
     if segments.is_empty() {
-        panic!("{s}");
+        return None;
     }
     recolor::recolor(segments, state);
 
-    shape_closest_distance_sqr
+    Some(shape_closest_distance_sqr)
 }
 
 // TEMP: BVH-free brute scan for bench comparison. Per-segment AABB test
@@ -127,7 +139,38 @@ mod test {
     use super::*;
     use proptest::prelude::*;
 
-    use crate::{math_segment::Segment, polygon_clipping::intersection::SegmentIntersection};
+    use crate::{
+        math_segment::{Segment, SegmentColor},
+        polygon_clipping::intersection::SegmentIntersection,
+    };
+
+    #[test]
+    fn intersection_expansion_respects_segment_cap() {
+        let mut segments = vec![
+            Segment {
+                from: Vec2::new(0.0, 0.0),
+                mid: Vec2::new(0.5, 0.5),
+                to: Vec2::new(1.0, 1.0),
+                color: SegmentColor::White,
+                prev_angle: None,
+            },
+            Segment {
+                from: Vec2::new(0.0, 1.0),
+                mid: Vec2::new(0.5, 0.5),
+                to: Vec2::new(1.0, 0.0),
+                color: SegmentColor::White,
+                prev_angle: None,
+            },
+        ];
+        let original = segments.clone();
+        let mut state = IntersectRemoveState::default();
+
+        assert_eq!(
+            remove_intersecting_shapes(&mut segments, &mut state, 3),
+            None
+        );
+        assert_eq!(segments, original);
+    }
 
     proptest! {
         #[test]
@@ -137,7 +180,7 @@ mod test {
     }
     fn test_random_polygons(mut segs: Vec<Segment>) {
         let mut state = IntersectRemoveState::default();
-        remove_intersecting_shapes(&mut segs, &mut state);
+        remove_intersecting_shapes(&mut segs, &mut state, usize::MAX);
 
         let mut intersection = vec![];
         for (i, seg) in segs.iter().enumerate() {

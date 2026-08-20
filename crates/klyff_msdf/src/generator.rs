@@ -7,6 +7,10 @@ use crate::{
     segment_soa::SegmentSoa,
 };
 
+// Keep overlap cleanup's quadratic scan and split expansion bounded before the
+// GPU writer performs its own independently configurable validation.
+const MAX_PREPROCESSED_SEGMENTS: usize = 1_024;
+
 /// MSDF/MTSDF generator.
 ///
 /// This stores all allocated collections necessary for glyph generation. It can be used to reads glyphs
@@ -105,11 +109,16 @@ impl MsdfGenerator {
         if self.cached_segment_vec.is_empty() {
             return Err(ReadGlyphOutlineError::EmptyGlyph);
         }
+        if self.cached_segment_vec.len() > MAX_PREPROCESSED_SEGMENTS {
+            return Err(ReadGlyphOutlineError::ShouldRasterize);
+        }
 
         let closest_non_intesecting_dist = remove_intersecting_shapes(
             &mut self.cached_segment_vec,
             &mut self.intersect_remove_state,
-        );
+            MAX_PREPROCESSED_SEGMENTS,
+        )
+        .ok_or(ReadGlyphOutlineError::ShouldRasterize)?;
 
         self.cached_soa.populate(&self.cached_segment_vec);
 

@@ -3,11 +3,7 @@ use glam::Vec2;
 use crate::{math_segment::Segment, polygon_clipping::EPS};
 
 /// Tests if a segment contributes to the overall outline of a shape, if so then it's valid.
-pub(super) fn is_valid_segment(
-    segment_index: usize,
-    segs: &[Segment],
-    bvh_end_at: usize,
-) -> bool {
+pub(super) fn is_valid_segment(segment_index: usize, segs: &[Segment], bvh_end_at: usize) -> bool {
     let segment = segs[segment_index];
     let midpoint = segment.from.midpoint(segment.to);
     let mut winding_num = 0.;
