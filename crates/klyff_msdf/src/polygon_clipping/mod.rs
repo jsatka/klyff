@@ -9,6 +9,12 @@ use crate::{Aabb, math_curve::are_very_close_points, math_segment::Segment};
 
 const EPS: f32 = 1e-6;
 
+// This stage currently uses a brute-force pair scan. Keep its worst-case CPU
+// work deterministic even when the outline collector's segment cap is met.
+// A real spatial index can raise or remove this limit in a later algorithm
+// version without allowing untrusted outlines to monopolize preparation now.
+const MAX_INTERSECTION_PAIR_TESTS: usize = 131_072;
+
 #[derive(Default)]
 pub(crate) struct IntersectRemoveState {
     visited: Vec<bool>,
@@ -38,14 +44,22 @@ pub(crate) fn remove_intersecting_shapes(
     let mut shape_closest_distance_sqr = f32::MAX;
     state.splits.clear();
 
+    let split_record_limit = max_segments.checked_sub(segments.len())?;
+    let pair_test_count = segments
+        .len()
+        .checked_mul(segments.len().saturating_sub(1))?
+        / 2;
+    if pair_test_count > MAX_INTERSECTION_PAIR_TESTS {
+        return None;
+    }
+
     // collect intersections
     for (i, seg) in segments.iter().enumerate() {
         let aabb = Aabb::from_segment(*seg);
-        visit_bvh(segments, &|node_aabb| node_aabb.overlap(&aabb), &mut |j| {
-            if j <= i {
-                return;
+        for (j, s2) in segments.iter().copied().enumerate().skip(i + 1) {
+            if !Aabb::from_segment(s2).overlap(&aabb) {
+                continue;
             }
-            let s2 = segments[j];
             match intersection::segment_intersection(seg.from, seg.to, s2.from, s2.to) {
                 intersection::SegmentIntersection::Parallel => {}
                 intersection::SegmentIntersection::Colinear => {}
@@ -56,6 +70,17 @@ pub(crate) fn remove_intersecting_shapes(
                         shape_closest_distance_sqr.min(closest_distance_sqr);
                 }
                 intersection::SegmentIntersection::Intersect { s1_t, s2_t, pos } => {
+                    // Each intersection contributes two candidate split records. Reject before
+                    // pushing beyond the final segment expansion budget; otherwise duplicate
+                    // intersections could build an O(n^2) Vec only to be deduplicated later.
+                    if state
+                        .splits
+                        .len()
+                        .checked_add(2)
+                        .is_none_or(|next_len| next_len > split_record_limit)
+                    {
+                        return None;
+                    }
                     state.splits.push(Split {
                         seg_index: i,
                         t: s1_t,
@@ -68,7 +93,7 @@ pub(crate) fn remove_intersecting_shapes(
                     });
                 }
             }
-        });
+        }
     }
 
     if state.splits.is_empty() {
@@ -144,6 +169,22 @@ mod test {
         polygon_clipping::intersection::SegmentIntersection,
     };
 
+    fn radial_intersections(count: usize) -> Vec<Segment> {
+        (0..count)
+            .map(|index| {
+                let angle = std::f32::consts::PI * index as f32 / count as f32;
+                let direction = Vec2::new(angle.cos(), angle.sin()) * 100.0;
+                Segment {
+                    from: -direction,
+                    mid: Vec2::ZERO,
+                    to: direction,
+                    color: SegmentColor::White,
+                    prev_angle: None,
+                }
+            })
+            .collect()
+    }
+
     #[test]
     fn intersection_expansion_respects_segment_cap() {
         let mut segments = vec![
@@ -168,6 +209,55 @@ mod test {
         assert_eq!(
             remove_intersecting_shapes(&mut segments, &mut state, 3),
             None
+        );
+        assert_eq!(segments, original);
+    }
+
+    #[test]
+    fn excessive_pair_work_is_rejected_before_intersection_collection() {
+        // 513 choose 2 is 131,328, just beyond the deterministic work cap.
+        // Every line intersects every other line, so an unbounded collector
+        // would immediately start building a quadratic split list.
+        let mut segments = radial_intersections(513);
+        let original = segments.clone();
+        let mut state = IntersectRemoveState::default();
+
+        assert_eq!(
+            remove_intersecting_shapes(&mut segments, &mut state, 1_024),
+            None
+        );
+        assert!(
+            state.splits.is_empty(),
+            "pair-work preflight must reject before collecting any split records"
+        );
+        assert_eq!(segments, original);
+    }
+
+    #[test]
+    fn raw_split_records_stop_at_expansion_budget_before_sort() {
+        // This input remains just within the pair-work cap, but all pairs
+        // intersect at the same point. Deduplication would collapse the raw
+        // records substantially; waiting for it would first accumulate and
+        // sort O(n^2) records.
+        let mut segments = radial_intersections(512);
+        let original = segments.clone();
+        let mut state = IntersectRemoveState::default();
+
+        assert_eq!(
+            remove_intersecting_shapes(&mut segments, &mut state, 1_024),
+            None
+        );
+        assert_eq!(
+            state.splits.len(),
+            1_024 - original.len(),
+            "the raw split list must never grow beyond the final expansion budget"
+        );
+        assert!(
+            state
+                .splits
+                .windows(2)
+                .any(|pair| pair[0].seg_index > pair[1].seg_index),
+            "early rejection must occur before sorting the partial split list"
         );
         assert_eq!(segments, original);
     }

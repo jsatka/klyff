@@ -8,7 +8,7 @@ pub const GENERATOR_ABI_VERSION: u32 = 1;
 /// Generator algorithm version used by persistent atlas/cache keys.
 ///
 /// Bump this whenever identical inputs may produce materially different texels.
-pub const GENERATOR_ALGORITHM_VERSION: u32 = 3;
+pub const GENERATOR_ALGORITHM_VERSION: u32 = 4;
 
 /// Canonical outline sampling density used by the Poker Director effects atlas.
 pub const CANONICAL_TEXELS_PER_EM: u32 = 64;
