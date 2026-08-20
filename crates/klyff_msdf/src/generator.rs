@@ -101,11 +101,18 @@ impl MsdfGenerator {
 
         let units_per_em = provider.length_per_em();
 
-        let mut collector = SegmentCollector::new(
-            &mut self.cached_segment_vec,
-            units_per_em * self.segment_deviation_threshold,
-        );
-        let bound = provider.collect_outline(&mut collector)?;
+        let (bound, segment_limit_exceeded) = {
+            let mut collector = SegmentCollector::new_bounded(
+                &mut self.cached_segment_vec,
+                units_per_em * self.segment_deviation_threshold,
+                MAX_PREPROCESSED_SEGMENTS,
+            );
+            let bound = provider.collect_outline(&mut collector)?;
+            (bound, collector.segment_limit_exceeded())
+        };
+        if segment_limit_exceeded {
+            return Err(ReadGlyphOutlineError::ShouldRasterize);
+        }
         if self.cached_segment_vec.is_empty() {
             return Err(ReadGlyphOutlineError::EmptyGlyph);
         }
@@ -371,5 +378,144 @@ impl MsdfPixelFormat {
                 bytes[offset_bytes + 2] = (vb * 255.) as u8;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AtlasRegionSize, MAX_PREPROCESSED_SEGMENTS, MsdfGenerator};
+    use crate::{Aabb, MtsdfEncoding, OutlineProvider, ReadGlyphOutlineError, SegmentCollector};
+
+    struct PathologicalCurveProvider;
+
+    struct UnitSquareProvider;
+
+    impl OutlineProvider for PathologicalCurveProvider {
+        type ReadFontError = std::io::Error;
+
+        fn length_per_em(&self) -> f32 {
+            1.0
+        }
+
+        fn collect_outline<'collect>(
+            &self,
+            collector: &mut SegmentCollector<'collect>,
+        ) -> Result<Aabb, ReadGlyphOutlineError<Self::ReadFontError>> {
+            collector.move_to(0.0, 0.0);
+            collector.curve_to(0.0, 1.0, 1.0, 1.0, 1.0, 0.0);
+            collector.close();
+            Ok(Aabb::new(0.0, 0.0, 1.0, 1.0))
+        }
+    }
+
+    impl OutlineProvider for UnitSquareProvider {
+        type ReadFontError = std::io::Error;
+
+        fn length_per_em(&self) -> f32 {
+            1.0
+        }
+
+        fn collect_outline<'collect>(
+            &self,
+            collector: &mut SegmentCollector<'collect>,
+        ) -> Result<Aabb, ReadGlyphOutlineError<Self::ReadFontError>> {
+            collector.move_to(0.0, 0.0);
+            collector.line_to(1.0, 0.0);
+            collector.line_to(1.0, 1.0);
+            collector.line_to(0.0, 1.0);
+            collector.close();
+            Ok(Aabb::new(0.0, 0.0, 1.0, 1.0))
+        }
+    }
+
+    #[test]
+    fn recursive_curve_flattening_stops_at_the_segment_limit() {
+        let mut generator = MsdfGenerator::new();
+        generator.set_segment_deviation_threshold(f32::MIN_POSITIVE);
+
+        let result = generator.read_glyph(&PathologicalCurveProvider);
+        assert!(matches!(
+            result,
+            Err(ReadGlyphOutlineError::ShouldRasterize)
+        ));
+        drop(result);
+
+        assert_eq!(
+            generator.cached_segment_vec.len(),
+            MAX_PREPROCESSED_SEGMENTS,
+            "Recursive flattening must stop growing its reusable segment buffer at the preprocessing cap."
+        );
+    }
+
+    #[test]
+    fn unit_square_mtsdf_alpha_matches_analytic_signed_distance() {
+        let mut generator = MsdfGenerator::new();
+        let mut outline = generator
+            .read_glyph(&UnitSquareProvider)
+            .expect("unit square is a valid vector outline");
+        let size = AtlasRegionSize {
+            inner_width: 8,
+            inner_height: 8,
+            padding_x: 8,
+            padding_y: 8,
+        };
+        let encoding = MtsdfEncoding::new(8, 4).unwrap();
+        let total_width = size.total_width();
+        let total_height = size.total_height();
+        let pixels = outline
+            .generate_mtsdf_with_encoding(size, encoding)
+            .to_vec();
+
+        // Generator-space y is flipped when rows are written. Keeping that
+        // conversion explicit makes the expected distances independent of the
+        // implementation's SDF routines.
+        let alpha_at = |x: usize, y: usize| {
+            let output_y = total_height - y - 1;
+            pixels[(output_y * total_width + x) * 4 + 3]
+        };
+        let coordinate = |index: usize| (index as f32 + 0.5 - 8.0) / 8.0;
+        let analytic_square_distance = |x: f32, y: f32| {
+            if (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y) {
+                x.min(1.0 - x).min(y).min(1.0 - y)
+            } else {
+                let dx = (-x).max(x - 1.0).max(0.0);
+                let dy = (-y).max(y - 1.0).max(0.0);
+                -dx.hypot(dy)
+            }
+        };
+
+        let sample_indices = [
+            (3, 12),  // beyond the negative encoding range
+            (4, 12),  // outside, near the left edge
+            (7, 12),  // outside, one half-texel from the edge
+            (8, 12),  // inside, one half-texel from the edge
+            (11, 11), // inside, near the maximum square distance
+            (15, 12), // inside, one half-texel from the right edge
+            (16, 12), // outside, one half-texel from the right edge
+            (20, 12), // beyond the negative encoding range
+        ];
+
+        for (x_index, y_index) in sample_indices {
+            let signed_distance =
+                analytic_square_distance(coordinate(x_index), coordinate(y_index));
+            // The chosen encoding has a one-sided range of 0.5 em, so this
+            // is the independently derived [-0.5, +0.5] -> [0, 1] mapping.
+            let expected_normalized = (0.5 + signed_distance).clamp(0.0, 1.0);
+            let expected_alpha = (expected_normalized * 255.0) as u8;
+            let actual_alpha = alpha_at(x_index, y_index);
+
+            assert_eq!(
+                actual_alpha, expected_alpha,
+                "analytic alpha mismatch at generator texel ({x_index}, {y_index})"
+            );
+            if signed_distance > 0.0 {
+                assert!(actual_alpha > 127, "inside samples must encode positive");
+            } else {
+                assert!(actual_alpha < 128, "outside samples must encode negative");
+            }
+        }
+
+        assert_eq!(alpha_at(3, 12), 0, "negative range must clamp to zero");
+        assert_eq!(alpha_at(20, 12), 0, "negative range must clamp to zero");
     }
 }
