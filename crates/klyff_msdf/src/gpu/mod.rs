@@ -3,6 +3,7 @@
 #![cfg(feature = "wgpu")]
 use bytemuck::{Pod, Zeroable};
 
+use crate::MtsdfEncoding;
 use crate::generator::GlyphOutline;
 use crate::math_segment::Segment;
 use crate::segment_soa::SegmentSoa;
@@ -11,7 +12,7 @@ use crate::segment_soa::SegmentSoa;
 ///
 /// Coordinates are in pixels, on a specific texture array layer. For a plain
 /// 2D (non-array) texture, `layer` must be 0.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AtlasRegion {
     pub layer: u32,
     pub min_x: u32,
@@ -21,6 +22,114 @@ pub struct AtlasRegion {
     pub padding_x: u32,
     pub padding_y: u32,
 }
+
+/// Hard per-glyph limits for untrusted or unexpectedly complex font outlines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GenerationLimits {
+    pub max_segments_per_glyph: u32,
+    pub max_texels_per_glyph: u64,
+    pub max_texel_segment_work: u64,
+}
+
+impl Default for GenerationLimits {
+    fn default() -> Self {
+        Self {
+            max_segments_per_glyph: 1_024,
+            max_texels_per_glyph: 262_144,
+            max_texel_segment_work: 16_000_000,
+        }
+    }
+}
+
+/// Estimated brute-force generation work for one glyph.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct GlyphWorkEstimate {
+    pub segments: u32,
+    pub texels: u64,
+    pub texel_segment_work: u64,
+}
+
+/// Work recorded by a successful [`MtsdfGpuWriter::write_glyphs`] call.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct GenerationBatchStats {
+    pub glyphs: u32,
+    pub segments: u64,
+    pub texels: u64,
+    pub texel_segment_work: u64,
+    pub layers: u32,
+}
+
+/// Deterministic validation failures detected before GPU commands are recorded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GpuWriterError {
+    InvalidRegion(&'static str),
+    InsufficientPadding {
+        padding_x: u32,
+        padding_y: u32,
+        required: u32,
+    },
+    TooManySegments {
+        actual: u32,
+        limit: u32,
+    },
+    TooManyTexels {
+        actual: u64,
+        limit: u64,
+    },
+    TooMuchWork {
+        actual: u64,
+        limit: u64,
+    },
+    BatchOverflow,
+    UnsupportedTexture,
+    AtlasLayerOutOfBounds {
+        layer: u32,
+        layers: u32,
+    },
+    AtlasRegionOutOfBounds,
+}
+
+impl std::fmt::Display for GpuWriterError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidRegion(reason) => write!(f, "invalid atlas region: {reason}"),
+            Self::InsufficientPadding {
+                padding_x,
+                padding_y,
+                required,
+            } => write!(
+                f,
+                "atlas padding ({padding_x}, {padding_y}) is smaller than range {required}"
+            ),
+            Self::TooManySegments { actual, limit } => {
+                write!(f, "glyph has {actual} segments; limit is {limit}")
+            }
+            Self::TooManyTexels { actual, limit } => {
+                write!(f, "glyph covers {actual} texels; limit is {limit}")
+            }
+            Self::TooMuchWork { actual, limit } => {
+                write!(
+                    f,
+                    "glyph requires {actual} texel-segment operations; limit is {limit}"
+                )
+            }
+            Self::BatchOverflow => write!(f, "queued batch exceeds addressable buffer limits"),
+            Self::UnsupportedTexture => write!(
+                f,
+                "target must be a render-attachable 2D Rgba8Unorm texture"
+            ),
+            Self::AtlasLayerOutOfBounds { layer, layers } => {
+                write!(
+                    f,
+                    "atlas layer {layer} is outside texture with {layers} layers"
+                )
+            }
+            Self::AtlasRegionOutOfBounds => write!(f, "atlas region exceeds texture bounds"),
+        }
+    }
+}
+
+impl std::error::Error for GpuWriterError {}
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -41,7 +150,7 @@ struct Vertex {
     bound_pos: [f32; 2],
     seg_from: u32,
     seg_to: u32,
-    units_per_em: f32,
+    distance_scale: f32,
 }
 
 #[derive(Default)]
@@ -64,17 +173,16 @@ pub struct MtsdfGpuWriter {
     segments: Vec<SegmentGpu>,
     layers: Vec<LayerBatch>,
 
-    segment_buf: Option<wgpu::Buffer>,
-    segment_cap: u64,
-    vertex_buf: Option<wgpu::Buffer>,
-    vertex_cap: u64,
-    index_buf: Option<wgpu::Buffer>,
-    index_cap: u64,
-    bind_group: Option<wgpu::BindGroup>,
+    limits: GenerationLimits,
+    queued_stats: GenerationBatchStats,
 }
 
 impl MtsdfGpuWriter {
     pub fn new(device: &wgpu::Device) -> Self {
+        Self::with_limits(device, GenerationLimits::default())
+    }
+
+    pub fn with_limits(device: &wgpu::Device, limits: GenerationLimits) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("klyff_msdf gpu shader"),
             source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!(
@@ -98,8 +206,8 @@ impl MtsdfGpuWriter {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("klyff_msdf gpu pipeline layout"),
-            bind_group_layouts: &[&bgl],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
         });
 
         let vertex_layout = wgpu::VertexBufferLayout {
@@ -110,7 +218,7 @@ impl MtsdfGpuWriter {
                 1 => Float32x2, // bound_pos
                 2 => Uint32,    // seg_from
                 3 => Uint32,    // seg_to
-                4 => Float32,   // em_size
+                4 => Float32,   // signed-distance encoding scale
             ],
         };
 
@@ -140,7 +248,7 @@ impl MtsdfGpuWriter {
             },
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -149,19 +257,83 @@ impl MtsdfGpuWriter {
             bgl,
             segments: Vec::new(),
             layers: Vec::new(),
-            segment_buf: None,
-            segment_cap: 0,
-            vertex_buf: None,
-            vertex_cap: 0,
-            index_buf: None,
-            index_cap: 0,
-            bind_group: None,
+            limits,
+            queued_stats: GenerationBatchStats::default(),
         }
     }
 
+    /// Returns the hard limits applied by this writer.
+    pub fn limits(&self) -> GenerationLimits {
+        self.limits
+    }
+
+    /// Validates and estimates a glyph without changing the queued batch.
+    pub fn estimate_glyph(
+        &self,
+        outline: &GlyphOutline<'_>,
+        region: AtlasRegion,
+        encoding: MtsdfEncoding,
+    ) -> Result<GlyphWorkEstimate, GpuWriterError> {
+        validate_region(region, encoding)?;
+
+        let segments = u32::try_from(outline.generator.cached_segment_vec.len())
+            .map_err(|_| GpuWriterError::BatchOverflow)?;
+        if segments > self.limits.max_segments_per_glyph {
+            return Err(GpuWriterError::TooManySegments {
+                actual: segments,
+                limit: self.limits.max_segments_per_glyph,
+            });
+        }
+
+        let texels = u64::from(region.width)
+            .checked_mul(u64::from(region.height))
+            .ok_or(GpuWriterError::BatchOverflow)?;
+        if texels > self.limits.max_texels_per_glyph {
+            return Err(GpuWriterError::TooManyTexels {
+                actual: texels,
+                limit: self.limits.max_texels_per_glyph,
+            });
+        }
+
+        let texel_segment_work = texels
+            .checked_mul(u64::from(segments))
+            .ok_or(GpuWriterError::BatchOverflow)?;
+        if texel_segment_work > self.limits.max_texel_segment_work {
+            return Err(GpuWriterError::TooMuchWork {
+                actual: texel_segment_work,
+                limit: self.limits.max_texel_segment_work,
+            });
+        }
+
+        let _ = self
+            .segments
+            .len()
+            .checked_add(segments as usize)
+            .and_then(|count| u32::try_from(count).ok())
+            .ok_or(GpuWriterError::BatchOverflow)?;
+
+        Ok(GlyphWorkEstimate {
+            segments,
+            texels,
+            texel_segment_work,
+        })
+    }
+
     /// Queue a glyph to be rasterized into `region` on the next call to [`Self::write_glyphs`].
-    pub fn add_glyph(&mut self, outline: GlyphOutline<'_>, region: AtlasRegion) {
+    pub fn add_glyph(
+        &mut self,
+        outline: GlyphOutline<'_>,
+        region: AtlasRegion,
+        encoding: MtsdfEncoding,
+    ) -> Result<GlyphWorkEstimate, GpuWriterError> {
         profiling::scope!("GpuMsdfWriter::add_glyph");
+        let estimate = match self.estimate_glyph(&outline, region, encoding) {
+            Ok(estimate) => estimate,
+            Err(error) => {
+                self.clear_pending();
+                return Err(error);
+            }
+        };
         let segs = &outline.generator.cached_segment_vec;
         let soa = &outline.generator.cached_soa;
         let units_per_em = outline.units_per_em;
@@ -202,7 +374,7 @@ impl MtsdfGpuWriter {
             bound_pos: [bx(uv_x), by(uv_y)],
             seg_from,
             seg_to,
-            units_per_em,
+            distance_scale: encoding.distance_scale_for_font_units(units_per_em),
         };
 
         let layer = region.layer as usize;
@@ -221,6 +393,12 @@ impl MtsdfGpuWriter {
         batch.indices.push(v0 + 1);
         batch.indices.push(v0 + 2);
         batch.indices.push(v0 + 3);
+
+        self.queued_stats.glyphs += 1;
+        self.queued_stats.segments += u64::from(estimate.segments);
+        self.queued_stats.texels += estimate.texels;
+        self.queued_stats.texel_segment_work += estimate.texel_segment_work;
+        Ok(estimate)
     }
 
     /// Upload all queued glyphs and run a render pass per touched atlas layer.
@@ -231,25 +409,53 @@ impl MtsdfGpuWriter {
     pub fn write_glyphs(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        _queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         texture: &wgpu::Texture,
-    ) {
+    ) -> Result<GenerationBatchStats, GpuWriterError> {
         profiling::scope!("GpuMsdfWriter::write_glyphs");
         if self.layers.iter().all(|l| l.indices.is_empty()) {
-            return;
+            return Ok(GenerationBatchStats::default());
         }
 
-        debug_assert!(
-            self.layers.len() as u32 <= texture.depth_or_array_layers(),
-            "AtlasRegion.layer ({}) exceeds texture layer count ({})",
-            self.layers.len() - 1,
-            texture.depth_or_array_layers(),
-        );
+        if texture.dimension() != wgpu::TextureDimension::D2
+            || texture.format() != wgpu::TextureFormat::Rgba8Unorm
+            || !texture
+                .usage()
+                .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+        {
+            self.clear_pending();
+            return Err(GpuWriterError::UnsupportedTexture);
+        }
+
+        let texture_layers = texture.depth_or_array_layers();
+        let texture_width = texture.width();
+        let texture_height = texture.height();
+        for (layer_index, layer) in self.layers.iter().enumerate() {
+            if layer.indices.is_empty() {
+                continue;
+            }
+            if layer_index as u32 >= texture_layers {
+                self.clear_pending();
+                return Err(GpuWriterError::AtlasLayerOutOfBounds {
+                    layer: layer_index as u32,
+                    layers: texture_layers,
+                });
+            }
+            if layer.vertices.iter().any(|vertex| {
+                vertex.clip_pos[0] < 0.0
+                    || vertex.clip_pos[1] < 0.0
+                    || vertex.clip_pos[0] > texture_width as f32
+                    || vertex.clip_pos[1] > texture_height as f32
+            }) {
+                self.clear_pending();
+                return Err(GpuWriterError::AtlasRegionOutOfBounds);
+            }
+        }
 
         // Convert atlas-pixel `clip_pos` to NDC now that the atlas size is known.
-        let tw = texture.width() as f32;
-        let th = texture.height() as f32;
+        let tw = texture_width as f32;
+        let th = texture_height as f32;
         for layer in &mut self.layers {
             for v in &mut layer.vertices {
                 let px = v.clip_pos[0];
@@ -275,65 +481,41 @@ impl MtsdfGpuWriter {
             layer_draws.push((layer_idx as u32, base_vertex, index_start, index_count));
         }
 
-        // Upload segment buffer.
+        // Use immutable, per-flush buffers. Reusing a queue-written buffer across multiple
+        // flushes recorded into the same command encoder is unsafe: every queue write executes
+        // before that command buffer and earlier passes would observe the last batch's bytes.
         let seg_bytes: &[u8] = bytemuck::cast_slice(&self.segments);
-        let seg_size = seg_bytes.len() as u64;
-        if self.segment_buf.is_none() || self.segment_cap < seg_size {
-            let new_cap = seg_size.next_power_of_two().max(256);
-            self.segment_buf = Some(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("klyff_msdf segment storage"),
-                size: new_cap,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
-            self.segment_cap = new_cap;
-            self.bind_group = None;
-        }
-        queue.write_buffer(self.segment_buf.as_ref().unwrap(), 0, seg_bytes);
+        let segment_buf = create_initialized_buffer(
+            device,
+            "klyff_msdf segment storage",
+            wgpu::BufferUsages::STORAGE,
+            seg_bytes,
+        );
 
-        // Upload vertex/index buffers.
         let v_bytes: &[u8] = bytemuck::cast_slice(&vertices_all);
-        let v_size = v_bytes.len() as u64;
-        if self.vertex_buf.is_none() || self.vertex_cap < v_size {
-            let new_cap = v_size.next_power_of_two().max(256);
-            self.vertex_buf = Some(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("klyff_msdf vertices"),
-                size: new_cap,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
-            self.vertex_cap = new_cap;
-        }
-        queue.write_buffer(self.vertex_buf.as_ref().unwrap(), 0, v_bytes);
+        let vertex_buf = create_initialized_buffer(
+            device,
+            "klyff_msdf vertices",
+            wgpu::BufferUsages::VERTEX,
+            v_bytes,
+        );
 
         let i_bytes: &[u8] = bytemuck::cast_slice(&indices_all);
-        let i_size = i_bytes.len() as u64;
-        if self.index_buf.is_none() || self.index_cap < i_size {
-            let new_cap = i_size.next_power_of_two().max(256);
-            self.index_buf = Some(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("klyff_msdf indices"),
-                size: new_cap,
-                usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
-            self.index_cap = new_cap;
-        }
-        queue.write_buffer(self.index_buf.as_ref().unwrap(), 0, i_bytes);
+        let index_buf = create_initialized_buffer(
+            device,
+            "klyff_msdf indices",
+            wgpu::BufferUsages::INDEX,
+            i_bytes,
+        );
 
-        if self.bind_group.is_none() {
-            self.bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("klyff_msdf bg"),
-                layout: &self.bgl,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.segment_buf.as_ref().unwrap().as_entire_binding(),
-                }],
-            }));
-        }
-
-        let vertex_buf = self.vertex_buf.as_ref().unwrap();
-        let index_buf = self.index_buf.as_ref().unwrap();
-        let bind_group = self.bind_group.as_ref().unwrap();
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("klyff_msdf bg"),
+            layout: &self.bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: segment_buf.as_entire_binding(),
+            }],
+        });
 
         for (layer, base_vertex, index_start, index_count) in layer_draws {
             let view = texture.create_view(&wgpu::TextureViewDescriptor {
@@ -357,20 +539,108 @@ impl MtsdfGpuWriter {
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
             pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, bind_group, &[]);
+            pass.set_bind_group(0, &bind_group, &[]);
             pass.set_vertex_buffer(0, vertex_buf.slice(..));
             pass.set_index_buffer(index_buf.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(index_start..index_start + index_count, base_vertex, 0..1);
         }
 
-        self.segments.clear();
-        for l in &mut self.layers {
-            l.vertices.clear();
-            l.indices.clear();
-        }
+        let mut stats = self.queued_stats;
+        stats.layers = u32::try_from(
+            self.layers
+                .iter()
+                .filter(|layer| !layer.indices.is_empty())
+                .count(),
+        )
+        .unwrap_or(u32::MAX);
+        self.clear_pending();
+        Ok(stats)
     }
+
+    /// Drops all queued CPU-side generation work without recording GPU commands.
+    pub fn clear_pending(&mut self) {
+        self.segments.clear();
+        for layer in &mut self.layers {
+            layer.vertices.clear();
+            layer.indices.clear();
+        }
+        self.queued_stats = GenerationBatchStats::default();
+    }
+
+    /// Returns aggregate work queued since the last write/reset.
+    pub fn pending_stats(&self) -> GenerationBatchStats {
+        self.queued_stats
+    }
+}
+
+const MAX_QUEUED_LAYERS: u32 = 2_048;
+
+fn validate_region(region: AtlasRegion, encoding: MtsdfEncoding) -> Result<(), GpuWriterError> {
+    if region.width == 0 || region.height == 0 {
+        return Err(GpuWriterError::InvalidRegion(
+            "width and height must be non-zero",
+        ));
+    }
+    let padded_width = region
+        .padding_x
+        .checked_mul(2)
+        .ok_or(GpuWriterError::InvalidRegion(
+            "horizontal padding overflows",
+        ))?;
+    let padded_height = region
+        .padding_y
+        .checked_mul(2)
+        .ok_or(GpuWriterError::InvalidRegion("vertical padding overflows"))?;
+    if region.width <= padded_width || region.height <= padded_height {
+        return Err(GpuWriterError::InvalidRegion(
+            "padding leaves no non-empty glyph region",
+        ));
+    }
+    if region.padding_x < encoding.range_texels() || region.padding_y < encoding.range_texels() {
+        return Err(GpuWriterError::InsufficientPadding {
+            padding_x: region.padding_x,
+            padding_y: region.padding_y,
+            required: encoding.range_texels(),
+        });
+    }
+    region
+        .min_x
+        .checked_add(region.width)
+        .ok_or(GpuWriterError::InvalidRegion("x extent overflows"))?;
+    region
+        .min_y
+        .checked_add(region.height)
+        .ok_or(GpuWriterError::InvalidRegion("y extent overflows"))?;
+    if region.layer >= MAX_QUEUED_LAYERS {
+        return Err(GpuWriterError::InvalidRegion(
+            "layer exceeds the portable 2048-layer limit",
+        ));
+    }
+    Ok(())
+}
+
+fn create_initialized_buffer(
+    device: &wgpu::Device,
+    label: &str,
+    usage: wgpu::BufferUsages,
+    bytes: &[u8],
+) -> wgpu::Buffer {
+    let size = (bytes.len() as u64).max(4).next_multiple_of(4);
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size,
+        usage,
+        mapped_at_creation: true,
+    });
+    {
+        let mut mapped = buffer.slice(..bytes.len() as u64).get_mapped_range_mut();
+        mapped.copy_from_slice(bytes);
+    }
+    buffer.unmap();
+    buffer
 }
 
 fn push_segments(out: &mut Vec<SegmentGpu>, segs: &[Segment], soa: &SegmentSoa) {
@@ -392,38 +662,126 @@ fn push_segments(out: &mut Vec<SegmentGpu>, segs: &[Segment], soa: &SegmentSoa) 
 mod tests {
     use super::*;
 
+    fn test_device() -> Option<wgpu::Device> {
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+        }))
+        .ok()?;
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("klyff_msdf test device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            trace: wgpu::Trace::Off,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        }))
+        .ok()
+        .map(|(device, _queue)| device)
+    }
+
     #[test]
     fn shader_compiles() {
-        let instance = wgpu::Instance::default();
-        let Some(adapter) =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                force_fallback_adapter: false,
-                compatible_surface: None,
-            }))
-            .ok()
-        else {
+        let Some(device) = test_device() else {
             eprintln!("no wgpu adapter available; skipping shader_compiles");
             return;
         };
-        let (device, _queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                label: Some("klyff_msdf shader compile test device"),
-                required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits::default(),
-                memory_hints: wgpu::MemoryHints::Performance,
-                trace: wgpu::Trace::Off,
-                experimental_features: wgpu::ExperimentalFeatures::disabled(),
-            }))
-            .expect("request_device");
 
-        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let _writer = MtsdfGpuWriter::new(&device);
-        let err = pollster::block_on(device.pop_error_scope());
+        let err = pollster::block_on(error_scope.pop());
         assert!(
             err.is_none(),
             "shader/pipeline failed validation: {:?}",
             err
         );
+    }
+
+    #[cfg(feature = "skrifa")]
+    #[test]
+    fn validation_errors_clear_the_pending_batch() {
+        use skrifa::{FontRef, MetadataProvider};
+
+        let Some(device) = test_device() else {
+            eprintln!("no wgpu adapter available; skipping writer transaction test");
+            return;
+        };
+        let font = FontRef::new(include_bytes!("../../../../fonts/OpenSans-Regular.ttf"))
+            .expect("test font");
+        let glyph_id = font.charmap().map('8').expect("countdown glyph");
+        let encoding = MtsdfEncoding::canonical(4).unwrap();
+        let valid_region = AtlasRegion {
+            layer: 0,
+            min_x: 0,
+            min_y: 0,
+            width: 80,
+            height: 96,
+            padding_x: 4,
+            padding_y: 4,
+        };
+
+        let mut writer = MtsdfGpuWriter::new(&device);
+        let mut generator = crate::MsdfGenerator::new();
+        let outline = generator
+            .read_glyph(&crate::SkrifaOutlineProvider::new(font.clone(), glyph_id))
+            .expect("outline");
+        let estimate = writer
+            .estimate_glyph(&outline, valid_region, encoding)
+            .expect("estimate");
+        assert!(estimate.segments > 0);
+        writer
+            .add_glyph(outline, valid_region, encoding)
+            .expect("queue glyph");
+        assert_eq!(writer.pending_stats().glyphs, 1);
+
+        let outline = generator
+            .read_glyph(&crate::SkrifaOutlineProvider::new(font, glyph_id))
+            .expect("second outline");
+        let invalid_region = AtlasRegion {
+            padding_x: 0,
+            ..valid_region
+        };
+        assert!(matches!(
+            writer.add_glyph(outline, invalid_region, encoding),
+            Err(GpuWriterError::InsufficientPadding { .. })
+        ));
+        assert_eq!(writer.pending_stats(), GenerationBatchStats::default());
+    }
+
+    #[test]
+    fn region_validation_rejects_overflow_and_insufficient_padding() {
+        let encoding = MtsdfEncoding::canonical(8).unwrap();
+        assert!(matches!(
+            validate_region(
+                AtlasRegion {
+                    layer: 0,
+                    min_x: 0,
+                    min_y: 0,
+                    width: 32,
+                    height: 32,
+                    padding_x: 4,
+                    padding_y: 8,
+                },
+                encoding,
+            ),
+            Err(GpuWriterError::InsufficientPadding { .. })
+        ));
+        assert!(matches!(
+            validate_region(
+                AtlasRegion {
+                    layer: 0,
+                    min_x: u32::MAX,
+                    min_y: 0,
+                    width: 32,
+                    height: 32,
+                    padding_x: 8,
+                    padding_y: 8,
+                },
+                encoding,
+            ),
+            Err(GpuWriterError::InvalidRegion(_))
+        ));
     }
 }

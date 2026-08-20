@@ -20,7 +20,7 @@ wgpu = ["dep:wgpu", "dep:bytemuck"]
 
 [dependencies]
 skrifa = { workspace = true, optional = true }
-wgpu = { workspace = true, optional = true }
+wgpu = { version = "29.0.0", default-features = false, features = ["std", "wgsl"], optional = true }
 bytemuck = { workspace = true, optional = true }
 glam.workspace = true
 profiling = { workspace = true }
@@ -32,7 +32,7 @@ image.workspace = true
 skrifa.workspace = true
 criterion = "0.5"
 pollster.workspace = true
-wgpu = { workspace = true, features = ["dx12", "vulkan", "metal", "gles"] }
+wgpu = { version = "29.0.0", default-features = false, features = ["std", "wgsl", "dx12", "vulkan", "metal", "gles"] }
 
 [[bench]]
 name = "msdf_generation"

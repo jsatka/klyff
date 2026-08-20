@@ -17,7 +17,7 @@ struct VertexInput {
     @location(1) bound_pos: vec2<f32>,
     @location(2) seg_from: u32,
     @location(3) seg_to: u32,
-    @location(4) units_per_em: f32,
+    @location(4) distance_scale: f32,
 }
 
 struct VertexOutput {
@@ -25,7 +25,7 @@ struct VertexOutput {
     @location(0) bound_pos: vec2<f32>,
     @location(1) @interpolate(flat) seg_from: u32,
     @location(2) @interpolate(flat) seg_to: u32,
-    @location(3) @interpolate(flat) units_per_em: f32,
+    @location(3) @interpolate(flat) distance_scale: f32,
 }
 
 @vertex
@@ -35,7 +35,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.bound_pos = in.bound_pos;
     out.seg_from = in.seg_from;
     out.seg_to = in.seg_to;
-    out.units_per_em = in.units_per_em;
+    out.distance_scale = in.distance_scale;
     return out;
 }
 
@@ -43,7 +43,7 @@ fn cross2(a: vec2<f32>, b: vec2<f32>) -> f32 {
     return a.x * b.y - a.y * b.x;
 }
 
-const DIST_TOLERANCE: f32 = 0.1;
+const DIST_TOLERANCE: f32 = 0.0001;
 const EPS: f32 = 1e-6;
 
 struct ClosestSet {
@@ -53,7 +53,7 @@ struct ClosestSet {
 
 fn find_closest_seg(pos: vec2<f32>, seg_from: u32, seg_to: u32) -> ClosestSet {
     var best_dist = array<f32, 3>(3.4e38, 3.4e38, 3.4e38);
-    var best_ortho_sq = array<f32, 3>(-3.4e38, -3.4e38, -3.4e38);
+    var best_ortho = array<f32, 3>(-3.4e38, -3.4e38, -3.4e38);
     var best_seg = array<u32, 3>(0u, 0u, 0u);
     var has = array<u32, 3>(0u, 0u, 0u);
 
@@ -61,8 +61,10 @@ fn find_closest_seg(pos: vec2<f32>, seg_from: u32, seg_to: u32) -> ClosestSet {
         let seg = segments[i];
         let pf = pos - seg.p_from;
         let t = clamp(dot(pf, seg.tangent) * seg.inv_tangent_len_sq, 0.0, 1.0);
-        let perp = seg.p_from + seg.tangent * t - pos;
-        let dist = dot(perp, perp);
+        let perp = pos - (seg.p_from + seg.tangent * t);
+        let perp_len = length(perp);
+        let ortho = select(0.0, abs(cross2(seg.tangent_unit, perp / perp_len)), perp_len > 0.0);
+        let dist = abs(signed_dist_seg(pos, seg.p_from, seg.p_mid, seg.p_to));
 
         let cmask = seg.color_mask;
         for (var col = 0u; col < 3u; col = col + 1u) {
@@ -72,21 +74,11 @@ fn find_closest_seg(pos: vec2<f32>, seg_from: u32, seg_to: u32) -> ClosestSet {
             let diff = dist - best_dist[col];
             let smaller = diff < -DIST_TOLERANCE;
             let equal = abs(diff) < DIST_TOLERANCE;
-            if (smaller) {
+            if (smaller || (equal && ortho > best_ortho[col])) {
                 best_dist[col] = dist;
                 best_seg[col] = i;
                 has[col] = 1u;
-                let c = cross2(seg.tangent_unit, perp);
-                best_ortho_sq[col] = select(0.0, c * c / dist, dist > 0.0);
-            } else if (equal) {
-                let c = cross2(seg.tangent_unit, perp);
-                let ortho_sq = select(0.0, c * c / dist, dist > 0.0);
-                if (ortho_sq > best_ortho_sq[col]) {
-                    best_dist[col] = dist;
-                    best_seg[col] = i;
-                    has[col] = 1u;
-                    best_ortho_sq[col] = ortho_sq;
-                }
+                best_ortho[col] = ortho;
             }
         }
     }
@@ -183,6 +175,16 @@ fn pseudo_signed_dist_line(pos: vec2<f32>, pa: vec2<f32>, pb: vec2<f32>) -> f32 
     return sign(cross2(tangent, perpendicular)) * length(perpendicular);
 }
 
+fn unsigned_dist_line(pos: vec2<f32>, pa: vec2<f32>, pb: vec2<f32>) -> f32 {
+    let tangent = pb - pa;
+    let tangent_len_sq = dot(tangent, tangent);
+    if (tangent_len_sq <= EPS) {
+        return length(pos - pa);
+    }
+    let t = clamp(dot(pos - pa, tangent) / tangent_len_sq, 0.0, 1.0);
+    return length(pa + tangent * t - pos);
+}
+
 fn signed_dist_seg(pos: vec2<f32>, pa: vec2<f32>, pm: vec2<f32>, pb: vec2<f32>) -> f32 {
     let p = pos - pa;
     let p1 = pm - pa;
@@ -192,7 +194,6 @@ fn signed_dist_seg(pos: vec2<f32>, pa: vec2<f32>, pm: vec2<f32>, pb: vec2<f32>) 
     }
     let roots = solve_cubic(dot(p2, p2), 3.0 * dot(p1, p2), 2.0 * dot(p1, p1) - dot(p2, p), -dot(p1, p));
     var min_dist = 3.4e38;
-    // candidate ts: roots[0..n], plus 0 and 1
     var ts = array<f32, 5>(0.0, 1.0, 0.0, 0.0, 0.0);
     var nt = 2u;
     if (roots.n >= 1u) { ts[nt] = roots.t[0]; nt = nt + 1u; }
@@ -206,6 +207,19 @@ fn signed_dist_seg(pos: vec2<f32>, pa: vec2<f32>, pm: vec2<f32>, pb: vec2<f32>) 
         if (dist < abs(min_dist)) {
             min_dist = dist * sign(cross2(d_quad_bezier(pa, pm, pb, t), perpendicular));
         }
+    }
+    let chord_dist = signed_dist_line(pos, pa, pb);
+    let chord_unsigned = unsigned_dist_line(pos, pa, pb);
+    let curve_deviation = length(pm - midpoint(pa, pb));
+    if (abs(min_dist) <= 0.001 && chord_unsigned > curve_deviation + 0.001) {
+        // Cardano can collapse to a spurious zero in f32 for a point on the extension of a very
+        // flat chord. Magnitude is bounded by the pre-flattened chord; the winding pass supplies
+        // alpha's global sign.
+        return chord_unsigned;
+    }
+    if (dot(pb - pa, pb - pa) > EPS && abs(chord_dist) > 0.001
+        && abs(abs(min_dist) - abs(chord_dist)) > curve_deviation + 0.001) {
+        return chord_dist;
     }
     return min_dist;
 }
@@ -226,46 +240,36 @@ fn pseudo_signed_dist_seg(pos: vec2<f32>, pa: vec2<f32>, pm: vec2<f32>, pb: vec2
     if (roots.n >= 3u) { ts[nt] = roots.t[2]; nt = nt + 1u; }
     for (var k = 0u; k < nt; k = k + 1u) {
         let t = ts[k];
+        var tangent: vec2<f32>;
+        var perpendicular: vec2<f32>;
         if (t < 0.0) {
-            let tangent = pm - pa;
-            var perpendicular: vec2<f32>;
-            if (dot(tangent, tangent) <= 1e-6) {
-                perpendicular = pos - midpoint(pa, pm);
-            } else {
-                let tt = dot(pos - pa, tangent) / dot(tangent, tangent);
-                perpendicular = (pa + tangent * tt) - pos;
-            }
-            let dist = length(perpendicular);
-            if (dist < abs(min_dist)) {
-                min_dist = dist * sign(cross2(tangent, perpendicular));
-            }
+            tangent = pm - pa;
+            let tt = select(0.0, dot(pos - pa, tangent) / dot(tangent, tangent), dot(tangent, tangent) > EPS);
+            perpendicular = (pa + tangent * tt) - pos;
         } else if (t > 1.0) {
-            let tangent = pb - pm;
-            var perpendicular: vec2<f32>;
-            if (dot(tangent, tangent) <= 1e-6) {
-                perpendicular = pos - midpoint(pm, pb);
-            } else {
-                let tt = dot(pos - pm, tangent) / dot(tangent, tangent);
-                perpendicular = (pm + tangent * tt) - pos;
-            }
-            let dist = length(perpendicular);
-            if (dist < abs(min_dist)) {
-                min_dist = dist * sign(cross2(tangent, perpendicular));
-            }
+            tangent = pb - pm;
+            let tt = select(0.0, dot(pos - pm, tangent) / dot(tangent, tangent), dot(tangent, tangent) > EPS);
+            perpendicular = (pm + tangent * tt) - pos;
         } else {
-            let tangent = d_quad_bezier(pa, pm, pb, t);
-            let perpendicular = quad_bezier(pa, pm, pb, t) - pos;
-            let dist = length(perpendicular);
-            if (dist < abs(min_dist)) {
-                min_dist = dist * sign(cross2(tangent, perpendicular));
-            }
+            tangent = d_quad_bezier(pa, pm, pb, t);
+            perpendicular = quad_bezier(pa, pm, pb, t) - pos;
         }
+        let dist = length(perpendicular);
+        if (dist < abs(min_dist)) {
+            min_dist = dist * sign(cross2(tangent, perpendicular));
+        }
+    }
+    let chord_dist = pseudo_signed_dist_line(pos, pa, pb);
+    let curve_deviation = length(pm - midpoint(pa, pb));
+    if (dot(pb - pa, pb - pa) > EPS && abs(chord_dist) > 0.001
+        && abs(abs(min_dist) - abs(chord_dist)) > curve_deviation + 0.001) {
+        return chord_dist;
     }
     return min_dist;
 }
 
-fn norm_dist(dist: f32, units_per_em: f32) -> f32 {
-    return clamp(dist / units_per_em + 0.5, 0.0, 1.0);
+fn norm_dist(dist: f32, distance_scale: f32) -> f32 {
+    return clamp(dist * distance_scale + 0.5, 0.0, 1.0);
 }
 
 // Compute the unclamped MTSDF at `pos`. RGB are pseudo distances, A is the
@@ -280,53 +284,50 @@ fn mtsdf_at(pos: vec2<f32>, seg_from: u32, seg_to: u32) -> vec4<f32> {
         }
     }
 
-    var closest_true = 3.4e38;
-    var max_ortho = 0.0;
-    var sign_seg: u32 = 0u;
-    var has_true = false;
-    for (var col = 0u; col < 3u; col = col + 1u) {
-        if (closest.has[col] != 0u) {
-            let s = segments[closest.seg[col]];
-            let pf = pos - s.p_from;
-            let t = clamp(dot(pf, s.tangent) * s.inv_tangent_len_sq, 0.0, 1.0);
-            let proj = s.p_from + s.tangent * t;
-            let d = dot(proj - pos, proj - pos);
-            // Orthogonality tie-break (Chlumsky 2.43): |cross(tangent_unit, perp/|perp|)|.
-            // perp here is `pos - projected`, matching `orthogonality_from_soa`.
-            let perp_pos = pos - proj;
-            let perp_len = length(perp_pos);
-            let ortho = select(0.0, abs(cross2(s.tangent_unit, perp_pos / perp_len)), perp_len > 0.0);
-            let diff = d - closest_true;
-            let smaller = diff <= -1.0;
-            let equal = abs(diff) < 1.0;
-            if (smaller || (equal && ortho > max_ortho)) {
-                closest_true = d;
-                sign_seg = closest.seg[col];
-                max_ortho = ortho;
-                has_true = true;
-            }
+    // Alpha is a true SDF. Search all segments rather than the three RGB winners.
+    var true_distance = 3.4e38;
+    var winding: i32 = 0;
+    for (var i = seg_from; i < seg_to; i = i + 1u) {
+        let s = segments[i];
+        let candidate = signed_dist_seg(pos, s.p_from, s.p_mid, s.p_to);
+        if (abs(candidate) < true_distance - DIST_TOLERANCE) {
+            true_distance = abs(candidate);
+        }
+        let ray_pos = vec2<f32>(pos.x, pos.y + 0.001);
+        let side = cross2(s.p_to - s.p_from, ray_pos - s.p_from);
+        if (s.p_from.y <= ray_pos.y && s.p_to.y > ray_pos.y && side > 0.0) {
+            winding = winding + 1;
+        } else if (s.p_from.y > ray_pos.y && s.p_to.y <= ray_pos.y && side < 0.0) {
+            winding = winding - 1;
         }
     }
-    var true_signed: f32 = 0.0;
-    if (has_true) {
-        let s = segments[sign_seg];
-        true_signed = signed_dist_seg(pos, s.p_from, s.p_mid, s.p_to);
+    if (true_distance == 3.4e38) {
+        true_distance = 0.0;
     }
+    let true_signed = select(-true_distance, true_distance, winding != 0);
+
+    // MTSDF alpha is an independent edge oracle. If the RGB median crosses on the wrong side,
+    // collapse this pixel to the true distance; otherwise retain multi-channel corner detail.
+    let rgb_median = max(min(pseudo.x, pseudo.y), min(max(pseudo.x, pseudo.y), pseudo.z));
+    if ((rgb_median < 0.0) != (true_signed < 0.0)) {
+        pseudo = vec3<f32>(true_signed);
+    }
+
     return vec4<f32>(pseudo, true_signed);
 }
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let pos = in.bound_pos;
-    let em = in.units_per_em;
+    let distance_scale = in.distance_scale;
 
     let raw = mtsdf_at(pos, in.seg_from, in.seg_to);
     let rgb = vec3<f32>(
-        norm_dist(raw.x, em),
-        norm_dist(raw.y, em),
-        norm_dist(raw.z, em),
+        norm_dist(raw.x, distance_scale),
+        norm_dist(raw.y, distance_scale),
+        norm_dist(raw.z, distance_scale),
     );
-    let alpha = norm_dist(raw.w, em);
+    let alpha = norm_dist(raw.w, distance_scale);
 
     return vec4<f32>(rgb, alpha);
 }

@@ -151,7 +151,13 @@ fn bench_scenario(c: &mut Criterion, scenario: &Scenario) {
                     };
                     cursor_x += w;
                     row_h = row_h.max(h);
-                    writer.add_glyph(outline, region);
+                    writer
+                        .add_glyph(
+                            outline,
+                            region,
+                            klyff_msdf::MtsdfEncoding::canonical(8).unwrap(),
+                        )
+                        .unwrap();
                 }
 
                 let mut encoder =
@@ -159,7 +165,9 @@ fn bench_scenario(c: &mut Criterion, scenario: &Scenario) {
                         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                             label: Some("bench encoder"),
                         });
-                writer.write_glyphs(&gpu.device, &gpu.queue, &mut encoder, &texture);
+                writer
+                    .write_glyphs(&gpu.device, &gpu.queue, &mut encoder, &texture)
+                    .unwrap();
                 let cb = encoder.finish();
                 gpu.queue.submit([cb]);
                 gpu.device

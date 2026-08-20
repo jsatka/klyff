@@ -1,7 +1,7 @@
 //! MSDF calculation for a single position.
 
+use crate::MtsdfEncoding;
 use crate::math_curve::cross;
-use crate::math_segment::unsigned_dist_point_to_segment_sqr;
 use crate::segment_soa::SegmentSoa;
 
 use super::math_segment::{
@@ -11,29 +11,20 @@ use super::math_segment::{
 use glam::Vec2;
 
 // Negligible in font space where glyphs span ~1000 units.
-const DIST_TOLERANCE: f32 = 0.1;
+const DIST_TOLERANCE: f32 = 0.0001;
 
 /// Find the closest segment of each color channel via brute-force scan over the SoA.
 ///
 /// Tie-break uses orthogonality (Chlumsky section 2.4): segments with higher
 /// `|cross(tangent_unit, (perp / |perp|))|` win ties.
-fn find_closest_seg(pos: Vec2, soa: &SegmentSoa) -> [Option<usize>; 3] {
+fn find_closest_seg(pos: Vec2, soa: &SegmentSoa, segs: &[Segment]) -> [Option<usize>; 3] {
     let mut best_dist = [f32::INFINITY; 3];
-    // Store ortho's squared form to defer the final sqrt to tie-break.
-    let mut best_ortho_sq = [f32::MIN; 3];
+    let mut best_ortho = [f32::MIN; 3];
     let mut best_seg = [0usize; 3];
 
-    let n = soa.len();
-    for i in 0..n {
-        let from = soa.from[i];
-        let tangent = soa.tangent[i];
-        let inv_tsq = soa.inv_tangent_len_sq[i];
-        let tangent_unit = soa.tangent_unit[i];
-
-        let pf = pos - from;
-        let t = (pf.dot(tangent) * inv_tsq).clamp(0.0, 1.0);
-        let perp = from + tangent * t - pos;
-        let dist = perp.length_squared();
+    for (i, seg) in segs.iter().copied().enumerate().take(soa.len()) {
+        let dist = signed_dist_point_to_segment(pos, seg.from, seg.mid, seg.to).abs();
+        let ortho = orthogonality_from_soa(pos, soa, i);
 
         let cmask = soa.color_mask[i];
         for col in 0..3 {
@@ -43,21 +34,10 @@ fn find_closest_seg(pos: Vec2, soa: &SegmentSoa) -> [Option<usize>; 3] {
             let diff = dist - best_dist[col];
             let smaller = diff < -DIST_TOLERANCE;
             let equal = diff.abs() < DIST_TOLERANCE;
-            // Only finalize the orthogonality value when we actually need it.
-            if smaller {
+            if smaller || (equal && ortho > best_ortho[col]) {
                 best_dist[col] = dist;
                 best_seg[col] = i;
-                let c = cross(tangent_unit, perp);
-                // ortho = |c| / |perp|  =>  ortho^2 = c*c / dist
-                best_ortho_sq[col] = if dist > 0.0 { c * c / dist } else { 0.0 };
-            } else if equal {
-                let c = cross(tangent_unit, perp);
-                let ortho_sq = if dist > 0.0 { c * c / dist } else { 0.0 };
-                if ortho_sq > best_ortho_sq[col] {
-                    best_dist[col] = dist;
-                    best_seg[col] = i;
-                    best_ortho_sq[col] = ortho_sq;
-                }
+                best_ortho[col] = ortho;
             }
         }
     }
@@ -94,8 +74,9 @@ pub(crate) fn compute_msdf(
     soa: &SegmentSoa,
     segs: &[Segment],
     units_per_em: f32,
+    encoding: MtsdfEncoding,
 ) -> [f32; 3] {
-    let best_seg = find_closest_seg(pos, soa);
+    let best_seg = find_closest_seg(pos, soa, segs);
     let mut result = [0.; 3];
     for col in 0..3 {
         if let Some(seg) = best_seg[col] {
@@ -106,9 +87,9 @@ pub(crate) fn compute_msdf(
     }
 
     [
-        norm_dist(result[0], units_per_em),
-        norm_dist(result[1], units_per_em),
-        norm_dist(result[2], units_per_em),
+        norm_dist(result[0], units_per_em, encoding),
+        norm_dist(result[1], units_per_em, encoding),
+        norm_dist(result[2], units_per_em, encoding),
     ]
 }
 
@@ -121,45 +102,65 @@ pub(crate) fn compute_mtsdf(
     soa: &SegmentSoa,
     segs: &[Segment],
     units_per_em: f32,
+    encoding: MtsdfEncoding,
 ) -> [u8; 4] {
-    let best_seg = find_closest_seg(pos, soa);
+    let best_seg = find_closest_seg(pos, soa, segs);
     let mut result = [0.; 3];
-    let mut closest_segment = 0;
-    let mut closest_distance = f32::INFINITY;
-    let mut max_ortho = 0.;
 
     for col in 0..3 {
         if let Some(seg_index) = best_seg[col] {
             let seg = &segs[seg_index];
             let pseudo_dist = pseudo_signed_dist_point_to_segment(pos, seg.from, seg.mid, seg.to);
             result[col] = pseudo_dist;
-
-            let true_dist = unsigned_dist_point_to_segment_sqr(pos, seg.from, seg.to);
-            let true_ortho = orthogonality_from_soa(pos, soa, seg_index);
-            let diff = true_dist - closest_distance;
-            let smaller = diff <= -1.;
-            let equal = diff.abs() < 1.;
-            if smaller || (equal && true_ortho > max_ortho) {
-                closest_distance = true_dist;
-                closest_segment = seg_index;
-                max_ortho = true_ortho
-            }
         }
     }
 
-    if closest_distance.is_finite() {
-        let seg = segs[closest_segment];
-        closest_distance = signed_dist_point_to_segment(pos, seg.from, seg.mid, seg.to);
-    } else {
-        closest_distance = 0.;
+    // Alpha is a true SDF: unlike the RGB selector, every outline segment is eligible.
+    let mut closest_distance = f32::INFINITY;
+    let mut winding = 0_i32;
+    for seg in segs {
+        let candidate = signed_dist_point_to_segment(pos, seg.from, seg.mid, seg.to);
+        if candidate.abs() < closest_distance - DIST_TOLERANCE {
+            closest_distance = candidate.abs();
+        }
+
+        // Bias the horizontal ray away from exact contour vertices so CPU/GPU interpolation
+        // roundoff cannot leave an unmatched crossing across a long scanline.
+        let ray_pos = Vec2::new(pos.x, pos.y + 0.001);
+        let side = cross(seg.to - seg.from, ray_pos - seg.from);
+        if seg.from.y <= ray_pos.y && seg.to.y > ray_pos.y && side > 0.0 {
+            winding += 1;
+        } else if seg.from.y > ray_pos.y && seg.to.y <= ray_pos.y && side < 0.0 {
+            winding -= 1;
+        }
     }
+    if !closest_distance.is_finite() {
+        closest_distance = 0.0;
+    }
+    closest_distance = if winding == 0 {
+        -closest_distance
+    } else {
+        closest_distance
+    };
+
+    correct_sign_at_edge(&mut result, closest_distance);
 
     [
-        (norm_dist(result[0], units_per_em) * 255.) as u8,
-        (norm_dist(result[1], units_per_em) * 255.) as u8,
-        (norm_dist(result[2], units_per_em) * 255.) as u8,
-        (norm_dist(closest_distance, units_per_em) * 255.) as u8,
+        (norm_dist(result[0], units_per_em, encoding) * 255.) as u8,
+        (norm_dist(result[1], units_per_em, encoding) * 255.) as u8,
+        (norm_dist(result[2], units_per_em, encoding) * 255.) as u8,
+        (norm_dist(closest_distance, units_per_em, encoding) * 255.) as u8,
     ]
+}
+
+/// MTSDF alpha gives us an independent true-distance oracle. Correct RGB only when its median
+/// crosses the outline on the wrong side; this preserves multi-channel corner detail while
+/// preventing the classic false-edge artifact.
+fn correct_sign_at_edge(rgb: &mut [f32; 3], true_distance: f32) {
+    let median = rgb[0].min(rgb[1]).max(rgb[0].max(rgb[1]).min(rgb[2]));
+    if (median < 0.0) != (true_distance < 0.0) {
+        *rgb = [true_distance; 3];
+    }
 }
 
 /// Returns the most common value out of the three.
@@ -169,6 +170,6 @@ pub fn median(r: u8, g: u8, b: u8) -> u8 {
 }
 
 #[inline]
-fn norm_dist(dist: f32, units_per_em: f32) -> f32 {
-    (dist / units_per_em + 0.5).clamp(0., 1.)
+fn norm_dist(dist: f32, units_per_em: f32, encoding: MtsdfEncoding) -> f32 {
+    encoding.encode_font_units(dist, units_per_em)
 }

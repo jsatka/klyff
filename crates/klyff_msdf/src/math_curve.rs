@@ -22,17 +22,28 @@ pub fn flatten_quad(
     split_at_deviation: f32,
     to_seg: &mut impl FnMut(Vec2, Vec2, Vec2),
 ) {
+    flatten_quad_inner(p, split_at_deviation, 0, to_seg);
+}
+
+const MAX_FLATTEN_DEPTH: u8 = 16;
+
+fn flatten_quad_inner(
+    p: [Vec2; 3],
+    split_at_deviation: f32,
+    depth: u8,
+    to_seg: &mut impl FnMut(Vec2, Vec2, Vec2),
+) {
     let [p0, p1, p2] = p;
     let p01 = p0.midpoint(p1);
     let p12 = p1.midpoint(p2);
     let mid = p01.midpoint(p12);
-    if !flat_enough_quad(p0, p01, mid, split_at_deviation) {
-        flatten_quad([p0, p01, mid], split_at_deviation, to_seg);
+    if depth < MAX_FLATTEN_DEPTH && !flat_enough_quad(p0, p01, mid, split_at_deviation) {
+        flatten_quad_inner([p0, p01, mid], split_at_deviation, depth + 1, to_seg);
     } else {
         to_seg(p0, p01, mid);
     }
-    if !flat_enough_quad(mid, p12, p2, split_at_deviation) {
-        flatten_quad([mid, p12, p2], split_at_deviation, to_seg);
+    if depth < MAX_FLATTEN_DEPTH && !flat_enough_quad(mid, p12, p2, split_at_deviation) {
+        flatten_quad_inner([mid, p12, p2], split_at_deviation, depth + 1, to_seg);
     } else {
         to_seg(mid, p12, p2);
     }
@@ -44,15 +55,24 @@ pub fn flatten_cube(
     split_at_deviation: f32,
     to_seg: &mut impl FnMut(Vec2, Vec2, Vec2),
 ) {
+    flatten_cube_inner(p, split_at_deviation, 0, to_seg);
+}
+
+fn flatten_cube_inner(
+    p: [Vec2; 4],
+    split_at_deviation: f32,
+    depth: u8,
+    to_seg: &mut impl FnMut(Vec2, Vec2, Vec2),
+) {
     let [p0, p1, p2, p3] = p;
-    if flat_enough_cube(p0, p1, p2, p3, split_at_deviation) {
+    if depth >= MAX_FLATTEN_DEPTH || flat_enough_cube(p0, p1, p2, p3, split_at_deviation) {
         let (q0, q1, q2) = approx_cubic_as_quad(p0, p1, p2, p3);
         to_seg(q0, q1, q2);
         return;
     }
     let (p01, p012, mid, p123, p23) = split_cube(p0, p1, p2, p3);
-    flatten_cube([p0, p01, p012, mid], split_at_deviation, to_seg);
-    flatten_cube([mid, p123, p23, p3], split_at_deviation, to_seg);
+    flatten_cube_inner([p0, p01, p012, mid], split_at_deviation, depth + 1, to_seg);
+    flatten_cube_inner([mid, p123, p23, p3], split_at_deviation, depth + 1, to_seg);
 }
 
 fn approx_cubic_as_quad(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2) -> (Vec2, Vec2, Vec2) {

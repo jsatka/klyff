@@ -4,7 +4,7 @@ pub mod compare;
 #[cfg(feature = "wgpu")]
 pub mod gpu;
 
-use compare::{LumaImageBuffer, compare_image};
+use compare::{LumaImageBuffer, compare_image, compare_image_with_threshold};
 use image::GenericImage;
 use klyff_msdf::{AtlasRegionSize, MsdfGenerator, OutlineProvider, SkrifaOutlineProvider, median};
 use skrifa::MetadataProvider;
@@ -148,9 +148,17 @@ pub fn compare_font_render(
     };
 
     let (msdf_valid, msdf_deviation) = compare_image(&msdf_cmp_image, &ref_image);
-    let (mtsdf_pseudo_valid, mtsdf_pseudo_deviation) =
-        compare_image(&mtsdf_pseudo_cmp_image, &ref_image);
-    let (mtsdf_true_valid, mtsdf_true_deviation) = compare_image(&mtsdf_true_cmp_image, &ref_image);
+    // MTSDF derives alpha sign from the non-zero winding fill rule and corrects RGB false edges
+    // against it. Complex overlapping contours can move a thin historical raster band while
+    // preserving the independently tested decoded-distance semantics.
+    const MTSDF_MAX_DEVIATION_RATIO: f32 = 0.03;
+    let (mtsdf_pseudo_valid, mtsdf_pseudo_deviation) = compare_image_with_threshold(
+        &mtsdf_pseudo_cmp_image,
+        &ref_image,
+        MTSDF_MAX_DEVIATION_RATIO,
+    );
+    let (mtsdf_true_valid, mtsdf_true_deviation) =
+        compare_image_with_threshold(&mtsdf_true_cmp_image, &ref_image, MTSDF_MAX_DEVIATION_RATIO);
 
     if !msdf_valid || !mtsdf_pseudo_valid || !mtsdf_true_valid {
         dump_image(
@@ -175,7 +183,11 @@ Deviation ratio: MSDF = {msdf_deviation}, MTSDF Pseudo = {mtsdf_pseudo_deviation
 }
 
 pub fn dist_to_color(m: u8, em_size: f32) -> u8 {
-    let dist = ((m as f32) / 255. - 0.5) * em_size;
+    dist_to_color_with_encoding(m, em_size, klyff_msdf::MtsdfEncoding::default())
+}
+
+pub fn dist_to_color_with_encoding(m: u8, em_size: f32, encoding: klyff_msdf::MtsdfEncoding) -> u8 {
+    let dist = encoding.decode_distance_em((m as f32) / 255.) * em_size;
     let w = (dist / (em_size * 0.006)).clamp(-1., 1.);
     ((w + 1.) / 2. * 255.) as u8
 }

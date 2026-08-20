@@ -47,7 +47,7 @@
 //! ```rust
 //! # #[cfg(all(feature = "skrifa", feature = "wgpu"))]
 //! # {
-//! use klyff_msdf::{GpuAtlasRegion, MsdfGenerator, MtsdfGpuWriter, SkrifaOutlineProvider};
+//! use klyff_msdf::{GpuAtlasRegion, MsdfGenerator, MtsdfEncoding, MtsdfGpuWriter, SkrifaOutlineProvider};
 //! use klyff_msdf::skrifa::{FontRef, GlyphId};
 //!
 //! fn gen_gpu(
@@ -74,12 +74,16 @@
 //!             padding_x: 4,
 //!             padding_y: 4,
 //!         };
-//!         writer.add_glyph(outline, region);
+//!         writer
+//!             .add_glyph(outline, region, MtsdfEncoding::canonical(4).unwrap())
+//!             .expect("valid generation work");
 //!     }
 //!
 //!     // Then flush them all in a single set of render passes:
 //!     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-//!     writer.write_glyphs(device, queue, &mut encoder, atlas);
+//!     writer
+//!         .write_glyphs(device, queue, &mut encoder, atlas)
+//!         .expect("compatible atlas texture");
 //!     queue.submit(std::iter::once(encoder.finish()));
 //! }
 //! # }
@@ -90,6 +94,7 @@
 //! the [`OutlineProvider`] trait yourself to use other font reader (or even work with other
 //! formats like svg).
 
+mod encoding;
 mod font;
 mod generator;
 mod gpu;
@@ -100,6 +105,10 @@ mod polygon_clipping;
 mod segment;
 mod segment_soa;
 
+pub use encoding::{
+    CANONICAL_RANGE_TIERS_TEXELS, CANONICAL_TEXELS_PER_EM, GENERATOR_ABI_VERSION,
+    GENERATOR_ALGORITHM_VERSION, MtsdfEncoding, MtsdfEncodingError,
+};
 pub use font::{OutlineProvider, ReadGlyphOutlineError};
 pub use generator::{AtlasRegionSize, GlyphOutline, MsdfGenerator, MsdfPixelFormat};
 pub use math_segment::Aabb;
@@ -112,4 +121,7 @@ pub use font::SkrifaOutlineProvider;
 pub use skrifa;
 
 #[cfg(feature = "wgpu")]
-pub use gpu::{AtlasRegion as GpuAtlasRegion, MtsdfGpuWriter};
+pub use gpu::{
+    AtlasRegion as GpuAtlasRegion, GenerationBatchStats, GenerationLimits, GlyphWorkEstimate,
+    GpuWriterError, MtsdfGpuWriter,
+};

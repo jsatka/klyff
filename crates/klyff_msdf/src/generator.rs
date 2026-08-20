@@ -1,5 +1,5 @@
 use crate::{
-    Aabb, OutlineProvider, ReadGlyphOutlineError,
+    Aabb, MtsdfEncoding, OutlineProvider, ReadGlyphOutlineError,
     math_segment::Segment,
     msdf::{compute_msdf, compute_mtsdf},
     polygon_clipping::{IntersectRemoveState, remove_intersecting_shapes},
@@ -28,7 +28,9 @@ impl MsdfGenerator {
             cached_soa: SegmentSoa::new(),
             cached_color: vec![],
             intersect_remove_state: Default::default(),
-            segment_deviation_threshold: 0.05,
+            // At the canonical 64 texels/em density this bounds curve approximation error to
+            // one quarter texel before distance evaluation.
+            segment_deviation_threshold: 0.0625 / crate::CANONICAL_TEXELS_PER_EM as f32,
         }
     }
 
@@ -187,6 +189,21 @@ impl<'a> GlyphOutline<'a> {
         self.bound.min.y / self.units_per_em
     }
 
+    /// X coordinate of the right edge of the glyph bounding box, in em, relative to the pen origin.
+    pub fn max_x_em(&self) -> f32 {
+        self.bound.max.x / self.units_per_em
+    }
+
+    /// Y coordinate of the top edge of the glyph bounding box, in em, relative to the baseline.
+    pub fn max_y_em(&self) -> f32 {
+        self.bound.max.y / self.units_per_em
+    }
+
+    /// Number of processed outline segments that generation will inspect for each texel.
+    pub fn segment_count(&self) -> usize {
+        self.generator.cached_segment_vec.len()
+    }
+
     /// Length in font unit corresponding to 1em.
     pub fn font_unit_length_per_em(&self) -> f32 {
         self.units_per_em
@@ -210,6 +227,16 @@ impl<'a> GlyphOutline<'a> {
     /// # Returns
     /// The raw bytes data in row-major, RGB format (indexed by `(x + y * width) * 3`).
     pub fn generate_msdf(&mut self, size: AtlasRegionSize, pixel_format: MsdfPixelFormat) -> &[u8] {
+        self.generate_msdf_with_encoding(size, pixel_format, MtsdfEncoding::default())
+    }
+
+    /// Generate MSDF using an explicit signed-distance encoding.
+    pub fn generate_msdf_with_encoding(
+        &mut self,
+        size: AtlasRegionSize,
+        pixel_format: MsdfPixelFormat,
+        encoding: MtsdfEncoding,
+    ) -> &[u8] {
         profiling::scope!("GlyphOutline::generate_msdf");
         let total_w = size.total_width();
         let total_h = size.total_height();
@@ -232,6 +259,7 @@ impl<'a> GlyphOutline<'a> {
                     &self.generator.cached_soa,
                     &self.generator.cached_segment_vec,
                     self.units_per_em,
+                    encoding,
                 );
 
                 let offset = ((total_h - y - 1) * total_w + x) * pixel_format.bytes_per_pixel();
@@ -256,6 +284,15 @@ impl<'a> GlyphOutline<'a> {
     /// # Returns
     /// The raw bytes data in row-major, RGBA format (indexed by `(x + y * width) * 4`).
     pub fn generate_mtsdf(&mut self, size: AtlasRegionSize) -> &[u8] {
+        self.generate_mtsdf_with_encoding(size, MtsdfEncoding::default())
+    }
+
+    /// Generate MTSDF using an explicit signed-distance encoding.
+    pub fn generate_mtsdf_with_encoding(
+        &mut self,
+        size: AtlasRegionSize,
+        encoding: MtsdfEncoding,
+    ) -> &[u8] {
         profiling::scope!("GlyphOutline::generate_mtsdf");
         let total_w = size.total_width();
         let total_h = size.total_height();
@@ -276,6 +313,7 @@ impl<'a> GlyphOutline<'a> {
                     &self.generator.cached_soa,
                     &self.generator.cached_segment_vec,
                     self.units_per_em,
+                    encoding,
                 );
 
                 let offset = ((total_h - y - 1) * total_w + x) * 4;

@@ -56,12 +56,46 @@ pub trait OutlineProvider {
 pub struct SkrifaOutlineProvider<'a> {
     font: skrifa::FontRef<'a>,
     glyph_id: skrifa::GlyphId,
+    location: skrifa::instance::Location,
 }
 
 #[cfg(feature = "skrifa")]
 impl<'a> SkrifaOutlineProvider<'a> {
     pub fn new(font: skrifa::FontRef<'a>, glyph_id: skrifa::GlyphId) -> Self {
-        Self { font, glyph_id }
+        Self {
+            font,
+            glyph_id,
+            location: skrifa::instance::Location::default(),
+        }
+    }
+
+    /// Creates a provider at an owned, normalized Skrifa variation location.
+    pub fn with_location(
+        font: skrifa::FontRef<'a>,
+        glyph_id: skrifa::GlyphId,
+        location: skrifa::instance::Location,
+    ) -> Self {
+        Self {
+            font,
+            glyph_id,
+            location,
+        }
+    }
+
+    /// Creates a provider at a user-space `wght` value.
+    ///
+    /// Skrifa clamps and normalizes the value according to the font's variation axes. On a
+    /// non-variable font this is equivalent to [`Self::new`].
+    pub fn with_weight(font: skrifa::FontRef<'a>, glyph_id: skrifa::GlyphId, weight: f32) -> Self {
+        use skrifa::MetadataProvider;
+
+        let location = font.axes().location([("wght", weight)]);
+        Self::with_location(font, glyph_id, location)
+    }
+
+    /// Returns the normalized variation location used for outlines and metrics.
+    pub fn location(&self) -> skrifa::prelude::LocationRef<'_> {
+        skrifa::prelude::LocationRef::from(&self.location)
     }
 }
 
@@ -77,6 +111,7 @@ impl<'a> OutlineProvider for SkrifaOutlineProvider<'a> {
 
         let outlines = self.font.outline_glyphs();
         let font = &self.font;
+        let location = self.location();
 
         if let Ok(colr) = font.colr()
             && (colr.v0_base_glyph(self.glyph_id).is_ok_and(|x| x.is_some())
@@ -98,11 +133,8 @@ impl<'a> OutlineProvider for SkrifaOutlineProvider<'a> {
         }
         let (Some(glyph), Some(bound)) = (
             outlines.get(self.glyph_id),
-            font.glyph_metrics(
-                skrifa::prelude::Size::unscaled(),
-                skrifa::prelude::LocationRef::default(),
-            )
-            .bounds(self.glyph_id),
+            font.glyph_metrics(skrifa::prelude::Size::unscaled(), location)
+                .bounds(self.glyph_id),
         ) else {
             return Err(ReadGlyphOutlineError::NotFound);
         };
@@ -118,7 +150,7 @@ impl<'a> OutlineProvider for SkrifaOutlineProvider<'a> {
             .draw(
                 skrifa::outline::DrawSettings::unhinted(
                     skrifa::prelude::Size::unscaled(),
-                    skrifa::prelude::LocationRef::default(),
+                    location,
                 ),
                 collector,
             )
@@ -136,10 +168,7 @@ impl<'a> OutlineProvider for SkrifaOutlineProvider<'a> {
         use skrifa::MetadataProvider;
 
         self.font
-            .metrics(
-                skrifa::prelude::Size::unscaled(),
-                skrifa::prelude::LocationRef::default(),
-            )
+            .metrics(skrifa::prelude::Size::unscaled(), self.location())
             .units_per_em as f32
     }
 }
